@@ -96,10 +96,7 @@ fn main() {
 
         match matches.subcommand() {
             Some(("download", sub_matches)) => {
-                crate::commands::download::execute(
-                    sub_matches.get_one::<String>("user-org").expect("required"),
-                    sub_matches.get_one::<PathBuf>("basedir").expect("required"),
-                );
+                crate::commands::download::execute(sub_matches);
             }
             Some(("download-repo", sub_matches)) => {
                 let user_or_org = sub_matches.get_one::<String>("user-org").expect("required");
