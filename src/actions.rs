@@ -33,11 +33,15 @@ fn process_repository(repo: &str, output_dir: &str, user_or_org: &str, gitea_con
 }
 
 fn check_repo_exists_in_gitea(config: &GiteaConfig, user_or_org: &str, repo: &str) -> bool {
-    // Implement this function to check if the repo exists in Gitea
-    // You can use the Gitea API to check for the repository's existence
-    // Return true if the repo exists, false otherwise
-    // For now, we'll return false as a placeholder
-    false
+    let client = reqwest::blocking::Client::new();
+    let url = format!("{}/api/v1/repos/{}/{}", config.api_url, user_or_org, repo);
+    
+    match client.get(&url)
+        .header("Authorization", format!("token {}", config.token))
+        .send() {
+        Ok(response) => response.status().is_success(),
+        Err(_) => false,
+    }
 }
 
 fn clone_from_gitea(config: &GiteaConfig, user_or_org: &str, repo: &str, repo_path: &str) {
