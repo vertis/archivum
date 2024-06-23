@@ -50,6 +50,29 @@ pub async fn execute(config: &Config) -> Result<(), Box<dyn std::error::Error>> 
                         eprintln!("Failed to create repository {}/{}.", user_or_org, repo);
                     }
                 }
+
+                // Push the repository to Gitea
+                let repo_path = output_dir.join(user_or_org).join(&repo);
+                if let Err(e) = actions::push_to_gitea(gitea_config, &repo_path.to_string_lossy(), user_or_org, &repo) {
+                    eprintln!("Failed to push repository {}/{} to Gitea: {}", user_or_org, repo, e);
+                } else {
+                    println!("Successfully pushed repository {}/{} to Gitea.", user_or_org, repo);
+                }
+            }
+        }
+
+        // Process individual repositories for Gitea upload
+        for full_repo_name in &config.repositories {
+            let split: Vec<&str> = full_repo_name.split('/').collect();
+            if split.len() == 2 {
+                let user_or_org = split[0];
+                let repo = split[1];
+                let repo_path = output_dir.join(user_or_org).join(repo);
+                if let Err(e) = actions::push_to_gitea(gitea_config, &repo_path.to_string_lossy(), user_or_org, repo) {
+                    eprintln!("Failed to push repository {}/{} to Gitea: {}", user_or_org, repo, e);
+                } else {
+                    println!("Successfully pushed repository {}/{} to Gitea.", user_or_org, repo);
+                }
             }
         }
     }
