@@ -12,7 +12,7 @@ output_dir = "/path/to/output/directory"
 
 # Gitea configuration (optional)
 [gitea]
-api_url = "https://gitea.example.com"
+url = "https://gitea.example.com"
 token = "your_gitea_api_token"
 username = "your_gitea_username"
 password = "your_gitea_password"
