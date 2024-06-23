@@ -105,29 +105,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             )
             .get_matches();
 
-        match matches.subcommand() {
-            Some(("download", sub_matches)) => {
-                crate::commands::download::execute(sub_matches).await;
-            }
-            Some(("download-repo", sub_matches)) => {
-                crate::commands::download_repo::execute(sub_matches);
-            },
-            Some(("download-starred", sub_matches)) => {
-                crate::commands::download_starred::execute(sub_matches);
-            },
-            Some(("upload", sub_matches)) => {
-                crate::commands::upload::execute(sub_matches).await;
-            }
-            Some(("mirror", sub_matches)) => {
-                let config_path = sub_matches.get_one::<PathBuf>("config").expect("required");
-                let config = config::Config::from_file(config_path)?;
-                if let Err(e) = crate::commands::mirror::execute(&config).await {
-                    eprintln!("Error executing mirror command: {}", e);
-                    std::process::exit(1);
-                }
-            }
-            _ => eprintln!("No valid subcommand was used."),
+    match matches.subcommand() {
+        Some(("download", sub_matches)) => {
+            crate::commands::download::execute(sub_matches).await;
         }
+        Some(("download-repo", sub_matches)) => {
+            crate::commands::download_repo::execute(sub_matches);
+        },
+        Some(("download-starred", sub_matches)) => {
+            crate::commands::download_starred::execute(sub_matches);
+        },
+        Some(("upload", sub_matches)) => {
+            crate::commands::upload::execute(sub_matches).await;
+        }
+        Some(("mirror", sub_matches)) => {
+            let config_path = sub_matches.get_one::<PathBuf>("config").expect("required");
+            let config = config::Config::from_file(config_path)?;
+            crate::commands::mirror::execute(&config).await?;
+        }
+        _ => eprintln!("No valid subcommand was used."),
+    }
 
-        Ok(())
+    Ok(())
 }
