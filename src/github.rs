@@ -21,7 +21,7 @@ pub fn get_starred_repositories() -> Result<Vec<String>, Box<dyn std::error::Err
     let stdout = String::from_utf8(output.stdout)?;
     let json: Value = serde_json::from_str(&stdout)?;
 
-    let repos = match json {
+    let repos: Vec<String> = match json {
         Value::Array(array) => {
             array.into_iter()
                 .filter_map(|repo| repo["full_name"].as_str().map(String::from))
