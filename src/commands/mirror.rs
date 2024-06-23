@@ -3,80 +3,69 @@ use crate::actions;
 use crate::github::get_repositories;
 use std::path::{Path, PathBuf};
 use crate::gitea::{create_org_if_no_conflict, check_repo_exists, create_repo};
-use futures::future::{self, FutureExt};
 
-pub async fn execute(config: &Config) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+pub fn execute(config: &Config) -> Result<(), Box<dyn std::error::Error>> {
     let output_dir = Path::new(&config.output_dir);
 
     // Process users and organizations
-    let mut tasks = Vec::new();
     for user_or_org in config.users.iter().chain(config.organizations.iter()) {
-        let user_or_org = user_or_org.clone();
-        let output_dir = output_dir.to_path_buf();
-        let gitea_config = config.gitea.clone();
-        tasks.push(process_user_or_org(user_or_org, output_dir, gitea_config).boxed());
+        process_user_or_org(user_or_org, output_dir, config.gitea.as_ref())?;
     }
 
     // Process individual repositories
     for full_repo_name in &config.repositories {
-        let full_repo_name = full_repo_name.clone();
-        let output_dir = output_dir.to_path_buf();
-        let gitea_config = config.gitea.clone();
-        tasks.push(process_individual_repo(full_repo_name, output_dir, gitea_config).boxed());
+        process_individual_repo(full_repo_name, output_dir, config.gitea.as_ref())?;
     }
-
-    // Wait for all tasks to complete
-    future::try_join_all(tasks).await?;
 
     // Create Gitea organizations and repositories if configuration is provided
     if let Some(gitea_config) = &config.gitea {
-        process_gitea_tasks(config, output_dir, gitea_config).await?;
+        process_gitea_tasks(config, output_dir, gitea_config)?;
     }
 
     Ok(())
 }
 
-async fn process_user_or_org(
-    user_or_org: String,
-    output_dir: PathBuf,
-    gitea_config: Option<GiteaConfig>,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let repos = get_repositories(&user_or_org).await?;
-    actions::process_repositories(&repos, &output_dir.join(&user_or_org).to_string_lossy(), &user_or_org, gitea_config.as_ref());
+fn process_user_or_org(
+    user_or_org: &str,
+    output_dir: &Path,
+    gitea_config: Option<&GiteaConfig>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let repos = get_repositories(user_or_org)?;
+    actions::process_repositories(&repos, &output_dir.join(user_or_org).to_string_lossy(), user_or_org, gitea_config);
     Ok(())
 }
 
-async fn process_individual_repo(
-    full_repo_name: String,
-    output_dir: PathBuf,
-    gitea_config: Option<GiteaConfig>,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+fn process_individual_repo(
+    full_repo_name: &str,
+    output_dir: &Path,
+    gitea_config: Option<&GiteaConfig>,
+) -> Result<(), Box<dyn std::error::Error>> {
     let split: Vec<&str> = full_repo_name.split('/').collect();
     if split.len() == 2 {
         let user_or_org = split[0];
         let repo = split[1];
-        actions::process_repositories(&[repo.to_string()], &output_dir.join(user_or_org).to_string_lossy(), user_or_org, gitea_config.as_ref());
+        actions::process_repositories(&[repo.to_string()], &output_dir.join(user_or_org).to_string_lossy(), user_or_org, gitea_config);
     } else {
         eprintln!("Invalid repository name format: {}", full_repo_name);
     }
     Ok(())
 }
 
-async fn process_gitea_tasks(
+fn process_gitea_tasks(
     config: &Config,
     output_dir: &Path,
     gitea_config: &GiteaConfig,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+) -> Result<(), Box<dyn std::error::Error>> {
     for user_or_org in config.users.iter().chain(config.organizations.iter()) {
         // Check if the organization exists, create if not
-        if let Err(e) = create_org_if_no_conflict(&gitea_config.url, &gitea_config.token, user_or_org).await {
+        if let Err(e) = create_org_if_no_conflict(&gitea_config.url, &gitea_config.token, user_or_org) {
             eprintln!("Failed to create organization {}: {}", user_or_org, e);
             continue;
         }
 
-        let repos = get_repositories(user_or_org).await?;
+        let repos = get_repositories(user_or_org)?;
         for repo in repos {
-            process_gitea_repo(gitea_config, user_or_org, &repo, output_dir).await?;
+            process_gitea_repo(gitea_config, user_or_org, &repo, output_dir)?;
         }
     }
 
@@ -86,22 +75,22 @@ async fn process_gitea_tasks(
         if split.len() == 2 {
             let user_or_org = split[0];
             let repo = split[1];
-            process_gitea_repo(gitea_config, user_or_org, repo, output_dir).await?;
+            process_gitea_repo(gitea_config, user_or_org, repo, output_dir)?;
         }
     }
 
     Ok(())
 }
 
-async fn process_gitea_repo(
+fn process_gitea_repo(
     gitea_config: &GiteaConfig,
     user_or_org: &str,
     repo: &str,
     output_dir: &Path,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+) -> Result<(), Box<dyn std::error::Error>> {
     // Check if the repository exists within the organization, create if not
-    if !check_repo_exists(&gitea_config.url, &gitea_config.token, user_or_org, repo).await {
-        if create_repo(&gitea_config.url, &gitea_config.token, user_or_org, repo).await {
+    if !check_repo_exists(&gitea_config.url, &gitea_config.token, user_or_org, repo) {
+        if create_repo(&gitea_config.url, &gitea_config.token, user_or_org, repo) {
             println!("Repository {}/{} created successfully.", user_or_org, repo);
         } else {
             eprintln!("Failed to create repository {}/{}.", user_or_org, repo);
