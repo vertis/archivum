@@ -58,9 +58,18 @@ fn process_gitea_tasks(
 ) -> Result<(), Box<dyn std::error::Error>> {
     for user_or_org in config.users.iter().chain(config.organizations.iter()) {
         // Check if the organization exists, create if not
-        if let Err(e) = create_org_if_no_conflict(&gitea_config.url, &gitea_config.token, user_or_org) {
-            eprintln!("Failed to create organization {}: {}", user_or_org, e);
-            continue;
+        match create_org_if_no_conflict(&gitea_config.url, &gitea_config.token, user_or_org) {
+            Ok(created) => {
+                if created {
+                    println!("Created organization {} in Gitea.", user_or_org);
+                } else {
+                    println!("Organization {} already exists in Gitea.", user_or_org);
+                }
+            },
+            Err(e) => {
+                eprintln!("Error while checking/creating organization {}: {}", user_or_org, e);
+                // Continue processing even if there's an error with organization creation
+            }
         }
 
         let repos = get_repositories(user_or_org)?;
