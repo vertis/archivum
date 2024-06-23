@@ -94,29 +94,6 @@ fn update_repository(repo_path: &str, repo: &str) {
     }
 }
 
-fn clone_repository(user_or_org: &str, repo: &str, repo_path: &str) {
-    if let Err(e) = cmd!(
-        "git",
-        "clone",
-        "--mirror",
-        &format!("https://github.com/{}/{}.git", user_or_org, repo),
-        repo_path
-    )
-    .run()
-    {
-        eprintln!("Failed to clone repository {}: {}", repo, e);
-    }
-    // Initialize and fetch LFS objects after cloning
-    if let Err(e) = cmd!("git", "lfs", "install").run() {
-        eprintln!(
-            "Failed to initialize Git LFS for repository {}: {}",
-            repo, e
-        );
-    }
-    if let Err(e) = cmd!("git", "lfs", "fetch", "--all", repo_path).run() {
-        eprintln!("Failed to fetch LFS objects for repository {}: {}", repo, e);
-    }
-}
 
 pub fn push_to_gitea(config: &GiteaConfig, repo_path: &str, org_name: &str, repo_name: &str) -> Result<(), Box<dyn std::error::Error>> {
     let gitea_url = format!("{}/{}/{}.git", config.url, org_name, repo_name);
