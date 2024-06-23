@@ -58,6 +58,8 @@ mod tests {
         assert_eq!(config.gitea, Some(GiteaConfig {
             api_url: "https://gitea.example.com".to_string(),
             token: "abcdef123456".to_string(),
+            username: "testuser".to_string(),
+            password: "testpassword".to_string(),
         }));
     }
 
