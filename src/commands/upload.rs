@@ -14,6 +14,8 @@ pub async fn execute(sub_matches: &ArgMatches) {
     let gitea_config = GiteaConfig {
         api_url: destination.clone(),
         token: token.clone(),
+        username: "".to_string(), // Add a proper way to get the username
+        password: "".to_string(), // Add a proper way to get the password
     };
 
     // Glob pattern to match all git repositories in the specified path
@@ -50,7 +52,7 @@ pub async fn execute(sub_matches: &ArgMatches) {
                 }
 
                 // Mirror push the repository
-                if let Err(e) = mirror_push_repo(&repo_path, &gitea_config.api_url, org_name, repo_name).await {
+                if let Err(e) = mirror_push_repo(&repo_path, &gitea_config.api_url, org_name, repo_name, &gitea_config.username, &gitea_config.password).await {
                     eprintln!("Failed to mirror push repository {}/{}: {}", org_name, repo_name, e);
                 } else {
                     println!("Successfully mirrored repository {}/{} to destination.", org_name, repo_name);
