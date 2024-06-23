@@ -6,7 +6,7 @@ use clap::ArgMatches;
 use glob::glob;
 use std::path::PathBuf;
 
-pub async fn execute(sub_matches: &ArgMatches) {
+pub fn execute(sub_matches: &ArgMatches) {
     let destination = sub_matches.get_one::<String>("destination").expect("required");
     let path = sub_matches.get_one::<PathBuf>("path").expect("required");
     let token = sub_matches.get_one::<String>("token").expect("required");
@@ -36,14 +36,14 @@ pub async fn execute(sub_matches: &ArgMatches) {
                 println!("Processing repository: {}", repo_name);
 
                 // Check if the organization exists, create if not
-                if let Err(e) = create_org_if_no_conflict(&gitea_config.url, &gitea_config.token, org_name).await {
+                if let Err(e) = create_org_if_no_conflict(&gitea_config.url, &gitea_config.token, org_name) {
                     eprintln!("Failed to create organization {}: {}", org_name, e);
                     continue;
                 }
 
                 // Check if the repository exists within the organization, create if not
-                if !check_repo_exists(&gitea_config.url, &gitea_config.token, org_name, repo_name).await {
-                    if create_repo(&gitea_config.url, &gitea_config.token, org_name, repo_name).await {
+                if !check_repo_exists(&gitea_config.url, &gitea_config.token, org_name, repo_name) {
+                    if create_repo(&gitea_config.url, &gitea_config.token, org_name, repo_name) {
                         println!("Repository {}/{} created successfully.", org_name, repo_name);
                     } else {
                         eprintln!("Failed to create repository {}/{}.", org_name, repo_name);
@@ -52,7 +52,7 @@ pub async fn execute(sub_matches: &ArgMatches) {
                 }
 
                 // Mirror push the repository
-                if let Err(e) = mirror_push_repo(&repo_path, &gitea_config.url, org_name, repo_name, &gitea_config.username, &gitea_config.password).await {
+                if let Err(e) = mirror_push_repo(&repo_path, &gitea_config.url, org_name, repo_name, &gitea_config.username, &gitea_config.password) {
                     eprintln!("Failed to mirror push repository {}/{}: {}", org_name, repo_name, e);
                 } else {
                     println!("Successfully mirrored repository {}/{} to destination.", org_name, repo_name);
