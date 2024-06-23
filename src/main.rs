@@ -82,6 +82,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         )
                         .required(true)
                         .value_parser(value_parser!(PathBuf)),
+                    )
+                    .arg(
+                        arg!(
+                            -t --token <TOKEN> "Specifies the Gitea API token"
+                        )
+                        .required(true)
+                        .value_parser(value_parser!(String)),
                     ),
             )
             .get_matches();
