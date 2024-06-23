@@ -6,8 +6,7 @@ mod github;
 use clap::{arg, command, value_parser};
 use std::path::PathBuf;
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     let matches = command!("archivum")
             .version("0.1.0")
             .author("Your Name <your.email@example.com>")
@@ -107,7 +106,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     match matches.subcommand() {
         Some(("download", sub_matches)) => {
-            crate::commands::download::execute(sub_matches).await;
+            crate::commands::download::execute(sub_matches);
         }
         Some(("download-repo", sub_matches)) => {
             crate::commands::download_repo::execute(sub_matches);
@@ -116,12 +115,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             crate::commands::download_starred::execute(sub_matches);
         },
         Some(("upload", sub_matches)) => {
-            crate::commands::upload::execute(sub_matches).await;
+            crate::commands::upload::execute(sub_matches)?;
         }
         Some(("mirror", sub_matches)) => {
             let config_path = sub_matches.get_one::<PathBuf>("config").expect("required");
             let config = config::Config::from_file(config_path)?;
-            crate::commands::mirror::execute(&config).await?;
+            crate::commands::mirror::execute(&config)?;
         }
         _ => eprintln!("No valid subcommand was used."),
     }
