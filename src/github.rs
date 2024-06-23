@@ -17,7 +17,7 @@ pub fn get_starred_repositories() -> Result<Vec<String>, Box<dyn std::error::Err
     Ok(repos)
 }
 
-pub async fn get_repositories(user_or_org: &str) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+pub async fn get_repositories(user_or_org: &str) -> Result<Vec<String>, Box<dyn std::error::Error + Send + Sync>> {
     let output = tokio::process::Command::new("gh")
         .args(&["repo", "list", user_or_org, "--json", "name"])
         .output()
