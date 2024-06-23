@@ -1,4 +1,6 @@
 use reqwest::Client;
+use std::path::PathBuf;
+use duct::cmd;
 
 pub async fn create_org(api_url: &str, token: &str, org_name: &str) -> bool {
     let client = Client::new();
