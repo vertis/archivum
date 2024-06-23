@@ -1,3 +1,6 @@
+use duct::cmd;
+use std::path::Path;
+
 pub fn process_repositories(repos: &[String], output_dir: &str, user_or_org: &str) {
     for repo in repos {
         println!("Processing repository: {}/{}", user_or_org, repo);
