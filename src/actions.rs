@@ -1,6 +1,6 @@
 use duct::cmd;
 use std::path::Path;
-use crate::gitea::GiteaConfig;
+use crate::config::GiteaConfig;
 
 pub fn process_repositories(repos: &[String], output_dir: &str, user_or_org: &str, gitea_config: Option<&GiteaConfig>) {
     for repo in repos {

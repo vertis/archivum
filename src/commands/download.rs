@@ -13,5 +13,5 @@ pub fn execute(sub_matches: &ArgMatches) {
         std::process::exit(1);
     });
 
-    actions::process_repositories(&repos, &output_dir, user_or_org);
+    actions::process_repositories(&repos, &output_dir, user_or_org, None);
 }
