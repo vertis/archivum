@@ -5,8 +5,6 @@ use std::path::PathBuf;
 use duct::cmd;
 use crate::commands::{get_repositories, get_starred_repositories};
 
-
-
 async fn create_org(api_url: &str, token: &str, org_name: &str) -> bool {
     let client = Client::new();
     let new_org = serde_json::json!({
