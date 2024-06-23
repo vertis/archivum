@@ -29,6 +29,7 @@ pub async fn create_org(api_url: &str, token: &str, org_name: &str) -> bool {
     }
 }
 
+#[allow(dead_code)]
 pub async fn check_org_exists(api_url: &str, token: &str, org_name: &str) -> bool {
     let client = Client::new();
     let res = client
