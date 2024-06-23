@@ -1,11 +1,10 @@
 mod commands;
 mod gitea;
 use clap::{arg, command, value_parser};
-use reqwest::Client;
 use std::path::PathBuf;
 use duct::cmd;
 use crate::commands::{get_repositories, get_starred_repositories};
-use crate::gitea::create_org;
+use crate::gitea::{create_org, check_org_exists, check_repo_exists, create_repo, create_org_if_no_conflict};
 
 async fn check_org_exists(api_url: &str, token: &str, org_name: &str) -> bool {
     let client = Client::new();
