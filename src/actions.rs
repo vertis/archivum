@@ -30,6 +30,19 @@ fn process_repository(repo: &str, output_dir: &str, user_or_org: &str, gitea_con
 }
 
 fn ensure_gitea_repo_exists(config: &GiteaConfig, user_or_org: &str, repo: &str) -> Result<(), Box<dyn std::error::Error>> {
+    // First, ensure the organization exists
+    match gitea::create_org_if_no_conflict(&config.url, &config.token, user_or_org) {
+        Ok(created) => {
+            if created {
+                println!("Created new organization in Gitea: {}", user_or_org);
+            }
+        },
+        Err(e) => {
+            return Err(format!("Failed to create organization in Gitea: {}: {}", user_or_org, e).into());
+        }
+    }
+
+    // Then, check if the repository exists and create it if it doesn't
     if !gitea::check_repo_exists(&config.url, &config.token, user_or_org, repo) {
         if gitea::create_repo(&config.url, &config.token, user_or_org, repo) {
             println!("Created new repository in Gitea: {}/{}", user_or_org, repo);
