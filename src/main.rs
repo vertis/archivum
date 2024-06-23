@@ -91,6 +91,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         .value_parser(value_parser!(String)),
                     ),
             )
+            .subcommand(
+                command!("mirror")
+                    .about("Mirrors repositories based on the configuration file")
+                    .arg(
+                        arg!(
+                            -c --config <CONFIG_FILE> "Specifies the path to the configuration file"
+                        )
+                        .required(true)
+                        .value_parser(value_parser!(PathBuf)),
+                    ),
+            )
             .get_matches();
 
         match matches.subcommand() {
