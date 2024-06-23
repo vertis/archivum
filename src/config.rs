@@ -44,6 +44,8 @@ mod tests {
             [gitea]
             api_url = "https://gitea.example.com"
             token = "abcdef123456"
+            username = "testuser"
+            password = "testpassword"
         "#;
 
         let mut temp_file = NamedTempFile::new().unwrap();
