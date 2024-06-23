@@ -35,7 +35,7 @@ pub async fn execute(config: &Config) -> Result<(), Box<dyn std::error::Error>> 
     if let Some(gitea_config) = &config.gitea {
         for user_or_org in config.users.iter().chain(config.organizations.iter()) {
             // Check if the organization exists, create if not
-            if let Err(e) = create_org_if_no_conflict(&gitea_config.api_url, &gitea_config.token, user_or_org).await {
+            if let Err(e) = create_org_if_no_conflict(&gitea_config.url, &gitea_config.token, user_or_org).await {
                 eprintln!("Failed to create organization {}: {}", user_or_org, e);
                 continue;
             }
@@ -43,8 +43,8 @@ pub async fn execute(config: &Config) -> Result<(), Box<dyn std::error::Error>> 
             let repos = get_repositories(user_or_org)?;
             for repo in repos {
                 // Check if the repository exists within the organization, create if not
-                if !check_repo_exists(&gitea_config.api_url, &gitea_config.token, user_or_org, &repo).await {
-                    if create_repo(&gitea_config.api_url, &gitea_config.token, user_or_org, &repo).await {
+                if !check_repo_exists(&gitea_config.url, &gitea_config.token, user_or_org, &repo).await {
+                    if create_repo(&gitea_config.url, &gitea_config.token, user_or_org, &repo).await {
                         println!("Repository {}/{} created successfully.", user_or_org, repo);
                     } else {
                         eprintln!("Failed to create repository {}/{}.", user_or_org, repo);
