@@ -58,9 +58,18 @@ fn process_gitea_tasks(
 ) -> Result<(), Box<dyn std::error::Error>> {
     for user_or_org in config.users.iter().chain(config.organizations.iter()) {
         // Check if the organization exists, create if not
-        if let Err(e) = create_org_if_no_conflict(&gitea_config.url, &gitea_config.token, user_or_org) {
-            eprintln!("Failed to create organization {}: {}", user_or_org, e);
-            continue;
+        match create_org_if_no_conflict(&gitea_config.url, &gitea_config.token, user_or_org) {
+            Ok(created) => {
+                if created {
+                    println!("Created organization {} in Gitea.", user_or_org);
+                } else {
+                    println!("Organization {} already exists in Gitea.", user_or_org);
+                }
+            },
+            Err(e) => {
+                eprintln!("Error while checking/creating organization {}: {}", user_or_org, e);
+                // Continue processing even if there's an error with organization creation
+            }
         }
 
         let repos = get_repositories(user_or_org)?;
@@ -88,23 +97,19 @@ fn process_gitea_repo(
     repo: &str,
     output_dir: &Path,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    // Check if the repository exists within the organization, create if not
+    // Ensure the repository exists within the organization, create if not
     if !check_repo_exists(&gitea_config.url, &gitea_config.token, user_or_org, repo) {
         if create_repo(&gitea_config.url, &gitea_config.token, user_or_org, repo) {
-            println!("Repository {}/{} created successfully.", user_or_org, repo);
+            println!("Repository {}/{} created successfully in Gitea.", user_or_org, repo);
         } else {
-            eprintln!("Failed to create repository {}/{}.", user_or_org, repo);
-            return Ok(());
+            return Err(format!("Failed to create repository {}/{} in Gitea.", user_or_org, repo).into());
         }
     }
 
     // Push the repository to Gitea
-    let repo_path = output_dir.join(user_or_org).join(repo);
-    if let Err(e) = actions::push_to_gitea(gitea_config, &repo_path.to_string_lossy(), user_or_org, repo) {
-        eprintln!("Failed to push repository {}/{} to Gitea: {}", user_or_org, repo, e);
-    } else {
-        println!("Successfully pushed repository {}/{} to Gitea.", user_or_org, repo);
-    }
+    let repo_path = output_dir.join(user_or_org).join(format!("{}.git", repo));
+    actions::push_to_gitea(gitea_config, &repo_path.to_string_lossy(), user_or_org, repo)?;
+    println!("Successfully pushed repository {}/{} to Gitea.", user_or_org, repo);
 
     Ok(())
 }
