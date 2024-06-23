@@ -117,7 +117,7 @@ fn clone_repository(user_or_org: &str, repo: &str, repo_path: &str) {
 }
 
 pub fn push_to_gitea(config: &GiteaConfig, repo_path: &str, org_name: &str, repo_name: &str) -> Result<(), Box<dyn std::error::Error>> {
-    let gitea_url = format!("{}/{}/{}.git", config.api_url, org_name, repo_name);
+    let gitea_url = format!("{}/{}/{}.git", config.url, org_name, repo_name);
     let authenticated_url = format!("http://{}:{}@{}", config.username, config.password, &gitea_url[7..]);
     cmd!("git", "--git-dir", repo_path, "push", "--mirror", authenticated_url).run()?;
     Ok(())
