@@ -91,7 +91,15 @@ fn update_repository(repo_path: &str, repo: &str) {
 
 pub fn push_to_gitea(config: &GiteaConfig, repo_path: &str, org_name: &str, repo_name: &str) -> Result<(), Box<dyn std::error::Error>> {
     let gitea_url = format!("{}/{}/{}.git", config.url, org_name, repo_name);
-    let authenticated_url = format!("http://{}:{}@{}", config.username, config.password, &gitea_url[7..]);
+    let url_parts: Vec<&str> = config.url.split("://").collect();
+    let authenticated_url = format!("{}://{}:{}@{}/{}/{}.git", 
+        url_parts[0], 
+        config.username, 
+        config.password, 
+        url_parts[1], 
+        org_name, 
+        repo_name
+    );
     cmd!("git", "--git-dir", repo_path, "push", "--mirror", authenticated_url).run()?;
     Ok(())
 }
