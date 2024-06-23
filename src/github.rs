@@ -1,6 +1,5 @@
 use duct::cmd;
 use serde_json::Value;
-use std::path::Path;
 
 pub fn get_starred_repositories() -> Result<Vec<String>, Box<dyn std::error::Error>> {
     let output = cmd!(
