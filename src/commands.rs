@@ -1,5 +1,20 @@
 use duct::cmd;
 use std::path::Path;
+use serde_json::Value;
+
+pub fn get_repositories(user_or_org: &str) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let output = cmd!("gh", "repo", "list", user_or_org, "--json", "name").read()?;
+    let repos = serde_json::from_str::<Vec<Value>>(&output)?
+        .into_iter()
+        .map(|repo| {
+            repo["name"]
+                .as_str()
+                .expect("Expected a string")
+                .to_string()
+        })
+        .collect::<Vec<String>>();
+    Ok(repos)
+}
 
 pub fn process_repositories(repos: &[String], output_dir: &str, user_or_org: &str) {
     for repo in repos {

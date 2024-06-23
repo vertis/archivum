@@ -1,24 +1,9 @@
 mod commands;
-
-use serde_json::Value;
 use clap::{arg, command, value_parser};
 use reqwest::Client;
 use std::path::PathBuf;
 use duct::cmd;
 
-fn get_repositories(user_or_org: &str) -> Result<Vec<String>, Box<dyn std::error::Error>> {
-    let output = cmd!("gh", "repo", "list", user_or_org, "--json", "name").read()?;
-    let repos = serde_json::from_str::<Vec<Value>>(&output)?
-        .into_iter()
-        .map(|repo| {
-            repo["name"]
-                .as_str()
-                .expect("Expected a string")
-                .to_string()
-        })
-        .collect::<Vec<String>>();
-    Ok(repos)
-}
 
 fn get_starred_repositories() -> Result<Vec<String>, Box<dyn std::error::Error>> {
     let output = cmd!(
