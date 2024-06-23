@@ -3,24 +3,9 @@ use clap::{arg, command, value_parser};
 use reqwest::Client;
 use std::path::PathBuf;
 use duct::cmd;
-use crate::commands::get_repositories;
+use crate::commands::{get_repositories, get_starred_repositories};
 
 
-fn get_starred_repositories() -> Result<Vec<String>, Box<dyn std::error::Error>> {
-    let output = cmd!(
-        "gh",
-        "api",
-        "/user/starred?per_page=100",
-        "-q",
-        ".[].full_name"
-    )
-    .read()?;
-    let repos = output
-        .lines()
-        .map(|line| line.to_string())
-        .collect::<Vec<String>>();
-    Ok(repos)
-}
 
 async fn create_org(api_url: &str, token: &str, org_name: &str) -> bool {
     let client = Client::new();
