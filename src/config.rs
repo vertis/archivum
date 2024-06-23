@@ -8,6 +8,15 @@ pub struct Config {
     pub organizations: Vec<String>,
     pub repositories: Vec<String>,
     pub output_dir: String,
+    pub gitea: Option<GiteaConfig>,
+}
+
+#[derive(Deserialize, Debug, PartialEq)]
+pub struct GiteaConfig {
+    pub url: String,
+    pub token: String,
+    pub username: String,
+    pub password: String,
 }
 
 impl Config {
@@ -31,6 +40,12 @@ mod tests {
             organizations = ["org1", "org2"]
             repositories = ["repo1", "repo2"]
             output_dir = "/tmp/output"
+
+            [gitea]
+            api_url = "https://gitea.example.com"
+            token = "abcdef123456"
+            username = "testuser"
+            password = "testpassword"
         "#;
 
         let mut temp_file = NamedTempFile::new().unwrap();
@@ -42,6 +57,33 @@ mod tests {
         assert_eq!(config.organizations, vec!["org1", "org2"]);
         assert_eq!(config.repositories, vec!["repo1", "repo2"]);
         assert_eq!(config.output_dir, "/tmp/output");
+        assert_eq!(config.gitea, Some(GiteaConfig {
+            url: "https://gitea.example.com".to_string(),
+            token: "abcdef123456".to_string(),
+            username: "testuser".to_string(),
+            password: "testpassword".to_string(),
+        }));
+    }
+
+    #[test]
+    fn test_config_from_file_without_gitea() {
+        let config_content = r#"
+            users = ["user1", "user2"]
+            organizations = ["org1", "org2"]
+            repositories = ["repo1", "repo2"]
+            output_dir = "/tmp/output"
+        "#;
+
+        let mut temp_file = NamedTempFile::new().unwrap();
+        write!(temp_file, "{}", config_content).unwrap();
+
+        let config = Config::from_file(temp_file.path()).unwrap();
+
+        assert_eq!(config.users, vec!["user1", "user2"]);
+        assert_eq!(config.organizations, vec!["org1", "org2"]);
+        assert_eq!(config.repositories, vec!["repo1", "repo2"]);
+        assert_eq!(config.output_dir, "/tmp/output");
+        assert_eq!(config.gitea, None);
     }
 
     #[test]
