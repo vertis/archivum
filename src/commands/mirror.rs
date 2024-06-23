@@ -53,10 +53,9 @@ pub async fn execute(config: &Config) -> Result<(), Box<dyn std::error::Error>> 
 
                 // Push the repository to Gitea
                 let repo_path = output_dir.join(user_or_org).join(&repo);
-                if let Err(e) = actions::push_to_gitea(gitea_config, &repo_path.to_string_lossy(), user_or_org, &repo) {
-                    eprintln!("Failed to push repository {}/{} to Gitea: {}", user_or_org, repo, e);
-                } else {
-                    println!("Successfully pushed repository {}/{} to Gitea.", user_or_org, repo);
+                match actions::push_to_gitea(gitea_config, &repo_path.to_string_lossy(), user_or_org, &repo) {
+                    Ok(_) => println!("Successfully pushed repository {}/{} to Gitea.", user_or_org, repo),
+                    Err(e) => eprintln!("Failed to push repository {}/{} to Gitea: {}", user_or_org, repo, e),
                 }
             }
         }
@@ -68,10 +67,9 @@ pub async fn execute(config: &Config) -> Result<(), Box<dyn std::error::Error>> 
                 let user_or_org = split[0];
                 let repo = split[1];
                 let repo_path = output_dir.join(user_or_org).join(repo);
-                if let Err(e) = actions::push_to_gitea(gitea_config, &repo_path.to_string_lossy(), user_or_org, repo) {
-                    eprintln!("Failed to push repository {}/{} to Gitea: {}", user_or_org, repo, e);
-                } else {
-                    println!("Successfully pushed repository {}/{} to Gitea.", user_or_org, repo);
+                match actions::push_to_gitea(gitea_config, &repo_path.to_string_lossy(), user_or_org, repo) {
+                    Ok(_) => println!("Successfully pushed repository {}/{} to Gitea.", user_or_org, repo),
+                    Err(e) => eprintln!("Failed to push repository {}/{} to Gitea: {}", user_or_org, repo, e),
                 }
             }
         }
