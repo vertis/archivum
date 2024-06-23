@@ -15,6 +15,8 @@ pub struct Config {
 pub struct GiteaConfig {
     pub api_url: String,
     pub token: String,
+    pub username: String,
+    pub password: String,
 }
 
 impl Config {

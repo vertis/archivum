@@ -141,9 +141,11 @@ pub async fn mirror_push_repo(
     api_url: &str,
     org_name: &str,
     repo_name: &str,
+    username: &str,
+    password: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let repo_url = format!("{}/{}/{}", api_url, org_name, repo_name);
-    let authenticated_repo_url = format!("http://vertis:4rch1v1st@{}", &repo_url[7..]);
+    let authenticated_repo_url = format!("http://{}:{}@{}", username, password, &repo_url[7..]);
     let _output = cmd!("git", "push", "--mirror", &authenticated_repo_url)
         .dir(repo_path)
         .run()?;
