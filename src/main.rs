@@ -1,21 +1,14 @@
 mod actions;
 mod commands;
+mod config;
 mod gitea;
 mod github;
-use crate::gitea::{
-    check_repo_exists, create_org_if_no_conflict, create_repo,
-};
 use clap::{arg, command, value_parser};
 use std::path::PathBuf;
 
-fn main() {
-    let rt = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-
-    rt.block_on(async {
-        let matches = command!("archivum")
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let matches = command!("archivum")
             .version("0.1.0")
             .author("Your Name <your.email@example.com>")
             .about("Mirrors GitHub repositories for a specified user or organization")
@@ -89,6 +82,25 @@ fn main() {
                         )
                         .required(true)
                         .value_parser(value_parser!(PathBuf)),
+                    )
+                    .arg(
+                        arg!(
+                            -t --token <TOKEN> "Specifies the Gitea API token"
+                        )
+                        .required(true)
+                        .value_parser(value_parser!(String)),
+                    ),
+            )
+            .subcommand(
+                command!("mirror")
+                    .about("Mirrors repositories based on the configuration file")
+                    .arg(
+                        arg!(
+                            -c --config <CONFIG_FILE> "Specifies the path to the configuration file"
+                        )
+                        .required(false)
+                        .default_value("config.toml")
+                        .value_parser(value_parser!(PathBuf)),
                     ),
             )
             .get_matches();
@@ -106,7 +118,13 @@ fn main() {
             Some(("upload", sub_matches)) => {
                 crate::commands::upload::execute(sub_matches).await;
             }
+            Some(("mirror", sub_matches)) => {
+                let config_path = sub_matches.get_one::<PathBuf>("config").expect("required");
+                let config = config::Config::from_file(config_path)?;
+                crate::commands::mirror::execute(&config).await?;
+            }
             _ => eprintln!("No valid subcommand was used."),
         }
-    });
+
+        Ok(())
 }

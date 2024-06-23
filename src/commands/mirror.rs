@@ -1,0 +1,79 @@
+use crate::config::Config;
+use crate::actions;
+use crate::github::get_repositories;
+use std::path::Path;
+use crate::gitea::{create_org_if_no_conflict, check_repo_exists, create_repo};
+
+pub async fn execute(config: &Config) -> Result<(), Box<dyn std::error::Error>> {
+    let output_dir = Path::new(&config.output_dir);
+
+    // Process users
+    for user in &config.users {
+        let repos = get_repositories(user)?;
+        actions::process_repositories(&repos, &output_dir.join(user).to_string_lossy(), user, config.gitea.as_ref());
+    }
+
+    // Process organizations
+    for org in &config.organizations {
+        let repos = get_repositories(org)?;
+        actions::process_repositories(&repos, &output_dir.join(org).to_string_lossy(), org, config.gitea.as_ref());
+    }
+
+    // Process individual repositories
+    for full_repo_name in &config.repositories {
+        let split: Vec<&str> = full_repo_name.split('/').collect();
+        if split.len() == 2 {
+            let user_or_org = split[0];
+            let repo = split[1];
+            actions::process_repositories(&[repo.to_string()], &output_dir.join(user_or_org).to_string_lossy(), user_or_org, config.gitea.as_ref());
+        } else {
+            eprintln!("Invalid repository name format: {}", full_repo_name);
+        }
+    }
+
+    // Create Gitea organizations and repositories if configuration is provided
+    if let Some(gitea_config) = &config.gitea {
+        for user_or_org in config.users.iter().chain(config.organizations.iter()) {
+            // Check if the organization exists, create if not
+            if let Err(e) = create_org_if_no_conflict(&gitea_config.url, &gitea_config.token, user_or_org).await {
+                eprintln!("Failed to create organization {}: {}", user_or_org, e);
+                continue;
+            }
+
+            let repos = get_repositories(user_or_org)?;
+            for repo in repos {
+                // Check if the repository exists within the organization, create if not
+                if !check_repo_exists(&gitea_config.url, &gitea_config.token, user_or_org, &repo).await {
+                    if create_repo(&gitea_config.url, &gitea_config.token, user_or_org, &repo).await {
+                        println!("Repository {}/{} created successfully.", user_or_org, repo);
+                    } else {
+                        eprintln!("Failed to create repository {}/{}.", user_or_org, repo);
+                    }
+                }
+
+                // Push the repository to Gitea
+                let repo_path = output_dir.join(user_or_org).join(&repo);
+                match actions::push_to_gitea(gitea_config, &repo_path.to_string_lossy(), user_or_org, &repo) {
+                    Ok(_) => println!("Successfully pushed repository {}/{} to Gitea.", user_or_org, repo),
+                    Err(e) => eprintln!("Failed to push repository {}/{} to Gitea: {}", user_or_org, repo, e),
+                }
+            }
+        }
+
+        // Process individual repositories for Gitea upload
+        for full_repo_name in &config.repositories {
+            let split: Vec<&str> = full_repo_name.split('/').collect();
+            if split.len() == 2 {
+                let user_or_org = split[0];
+                let repo = split[1];
+                let repo_path = output_dir.join(user_or_org).join(repo);
+                match actions::push_to_gitea(gitea_config, &repo_path.to_string_lossy(), user_or_org, repo) {
+                    Ok(_) => println!("Successfully pushed repository {}/{} to Gitea.", user_or_org, repo),
+                    Err(e) => eprintln!("Failed to push repository {}/{} to Gitea: {}", user_or_org, repo, e),
+                }
+            }
+        }
+    }
+
+    Ok(())
+}
