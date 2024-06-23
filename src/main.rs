@@ -1,4 +1,5 @@
 mod actions;
+mod commands;
 mod gitea;
 mod github;
 use crate::gitea::{
@@ -97,14 +98,7 @@ fn main() {
             Some(("download", sub_matches)) => {
                 let user_or_org = sub_matches.get_one::<String>("user-org").expect("required");
                 let base_output_dir = sub_matches.get_one::<PathBuf>("basedir").expect("required");
-                let output_dir = format!("{}/{}", base_output_dir.display(), user_or_org);
-
-                let repos = get_repositories(user_or_org).unwrap_or_else(|e| {
-                    eprintln!("Failed to list repositories: {}", e);
-                    std::process::exit(1);
-                });
-
-                actions::process_repositories(&repos, &output_dir, user_or_org);
+                crate::commands::download::execute(user_or_org, base_output_dir);
             }
             Some(("download-repo", sub_matches)) => {
                 let user_or_org = sub_matches.get_one::<String>("user-org").expect("required");
