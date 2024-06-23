@@ -3,6 +3,7 @@ use clap::{arg, command, value_parser};
 use reqwest::Client;
 use std::path::PathBuf;
 use duct::cmd;
+use crate::commands::get_repositories;
 
 
 fn get_starred_repositories() -> Result<Vec<String>, Box<dyn std::error::Error>> {
@@ -125,11 +126,10 @@ async fn mirror_push_repo(
     api_url: &str,
     org_name: &str,
     repo_name: &str,
-    token: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let repo_url = format!("{}/{}/{}", api_url, org_name, repo_name);
     let authenticated_repo_url = format!("http://vertis:4rch1v1st@{}", &repo_url[7..]);
-    let output = cmd!("git", "push", "--mirror", &authenticated_repo_url)
+    let _output = cmd!("git", "push", "--mirror", &authenticated_repo_url)
         .dir(repo_path)
         .run()?;
     Ok(())
@@ -349,7 +349,7 @@ fn main() {
                             }
 
                             // Mirror push the repository
-                            if let Err(e) = mirror_push_repo(&repo_path, destination, org_name, repo_name, token).await {
+                            if let Err(e) = mirror_push_repo(&repo_path, destination, org_name, repo_name).await {
                                 eprintln!("Failed to mirror push repository {}/{}: {}", org_name, repo_name, e);
                             } else {
                                 println!("Successfully mirrored repository {}/{} to destination.", org_name, repo_name);
