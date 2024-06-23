@@ -88,23 +88,19 @@ fn process_gitea_repo(
     repo: &str,
     output_dir: &Path,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    // Check if the repository exists within the organization, create if not
+    // Ensure the repository exists within the organization, create if not
     if !check_repo_exists(&gitea_config.url, &gitea_config.token, user_or_org, repo) {
         if create_repo(&gitea_config.url, &gitea_config.token, user_or_org, repo) {
-            println!("Repository {}/{} created successfully.", user_or_org, repo);
+            println!("Repository {}/{} created successfully in Gitea.", user_or_org, repo);
         } else {
-            eprintln!("Failed to create repository {}/{}.", user_or_org, repo);
-            return Ok(());
+            return Err(format!("Failed to create repository {}/{} in Gitea.", user_or_org, repo).into());
         }
     }
 
     // Push the repository to Gitea
-    let repo_path = output_dir.join(user_or_org).join(repo);
-    if let Err(e) = actions::push_to_gitea(gitea_config, &repo_path.to_string_lossy(), user_or_org, repo) {
-        eprintln!("Failed to push repository {}/{} to Gitea: {}", user_or_org, repo, e);
-    } else {
-        println!("Successfully pushed repository {}/{} to Gitea.", user_or_org, repo);
-    }
+    let repo_path = output_dir.join(user_or_org).join(format!("{}.git", repo));
+    actions::push_to_gitea(gitea_config, &repo_path.to_string_lossy(), user_or_org, repo)?;
+    println!("Successfully pushed repository {}/{} to Gitea.", user_or_org, repo);
 
     Ok(())
 }
