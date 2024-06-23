@@ -106,21 +106,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     match matches.subcommand() {
         Some(("download", sub_matches)) => {
-            crate::commands::download(sub_matches);
+            crate::commands::download::execute(sub_matches);
         }
         Some(("download-repo", sub_matches)) => {
-            crate::commands::download_repo(sub_matches);
+            crate::commands::download_repo::execute(sub_matches);
         },
         Some(("download-starred", sub_matches)) => {
-            crate::commands::download_starred(sub_matches);
+            crate::commands::download_starred::execute(sub_matches);
         },
         Some(("upload", sub_matches)) => {
-            crate::commands::upload(sub_matches)?;
+            crate::commands::upload::execute(sub_matches)?;
         }
         Some(("mirror", sub_matches)) => {
             let config_path = sub_matches.get_one::<PathBuf>("config").expect("required");
             let config = config::Config::from_file(config_path)?;
-            crate::commands::mirror(&config)?;
+            crate::commands::mirror::execute(&config)?;
         }
         _ => eprintln!("No valid subcommand was used."),
     }
