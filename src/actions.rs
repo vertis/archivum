@@ -34,7 +34,7 @@ fn process_repository(repo: &str, output_dir: &str, user_or_org: &str, gitea_con
 
 fn check_repo_exists_in_gitea(config: &GiteaConfig, user_or_org: &str, repo: &str) -> bool {
     let client = reqwest::blocking::Client::new();
-    let url = format!("{}/api/v1/repos/{}/{}", config.api_url, user_or_org, repo);
+    let url = format!("{}/api/v1/repos/{}/{}", config.url, user_or_org, repo);
     
     match client.get(&url)
         .header("Authorization", format!("token {}", config.token))
@@ -45,7 +45,7 @@ fn check_repo_exists_in_gitea(config: &GiteaConfig, user_or_org: &str, repo: &st
 }
 
 fn clone_from_gitea(config: &GiteaConfig, user_or_org: &str, repo: &str, repo_path: &str) {
-    let gitea_url = format!("{}/{}/{}.git", config.api_url, user_or_org, repo);
+    let gitea_url = format!("{}/{}/{}.git", config.url, user_or_org, repo);
     if let Err(e) = cmd!("git", "clone", "--mirror", &gitea_url, repo_path).run() {
         eprintln!("Failed to clone repository from Gitea {}: {}", repo, e);
     }
@@ -76,7 +76,7 @@ fn clone_from_github(user_or_org: &str, repo: &str, repo_path: &str) {
 }
 
 fn download_from_gitea(config: &GiteaConfig, org_name: &str, repo_name: &str, repo_path: &str) {
-    let gitea_url = format!("{}/{}/{}.git", config.api_url, org_name, repo_name);
+    let gitea_url = format!("{}/{}/{}.git", config.url, org_name, repo_name);
     if let Err(e) = cmd!("git", "clone", "--mirror", &gitea_url, repo_path).run() {
         eprintln!("Failed to download repository from Gitea {}: {}", repo_name, e);
     }
