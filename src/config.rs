@@ -11,7 +11,7 @@ pub struct Config {
     pub gitea: Option<GiteaConfig>,
 }
 
-#[derive(Deserialize, Debug, PartialEq)]
+#[derive(Deserialize, Debug, PartialEq, Clone)]
 pub struct GiteaConfig {
     pub url: String,
     pub token: String,

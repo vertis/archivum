@@ -107,7 +107,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         match matches.subcommand() {
             Some(("download", sub_matches)) => {
-                crate::commands::download::execute(sub_matches);
+                crate::commands::download::execute(sub_matches).await;
             }
             Some(("download-repo", sub_matches)) => {
                 crate::commands::download_repo::execute(sub_matches);
