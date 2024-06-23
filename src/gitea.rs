@@ -66,7 +66,7 @@ pub fn check_user_or_org_exists(url: &str, token: &str, name: &str) -> bool {
 
 pub fn create_org_if_no_conflict(url: &str, token: &str, org_name: &str) -> Result<bool, Box<dyn std::error::Error>> {
     if check_user_or_org_exists(url, token, org_name) {
-        Err("A user or organization with the same name already exists.".into())
+        Ok(false) // Organization already exists
     } else {
         Ok(create_org(url, token, org_name))
     }
