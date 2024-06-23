@@ -57,7 +57,7 @@ fn clone_from_github(user_or_org: &str, repo: &str, repo_path: &str) -> Result<(
     Ok(())
 }
 
-fn update_repository(repo_path: &str, repo: &str) -> Result<(), Box<dyn std::error::Error>> {
+fn update_repository(repo_path: &str, _repo: &str) -> Result<(), Box<dyn std::error::Error>> {
     cmd!("git", "--git-dir", repo_path, "fetch", "--all").run()?;
     
     // Handle LFS objects after fetching changes
