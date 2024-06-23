@@ -1,6 +1,6 @@
 use crate::config::Config;
 use crate::actions;
-use crate::github::{get_repositories, get_starred_repositories};
+use crate::github::get_repositories;
 use std::path::Path;
 
 pub async fn execute(config: &Config) -> Result<(), Box<dyn std::error::Error>> {
