@@ -13,7 +13,7 @@ pub struct Config {
 
 #[derive(Deserialize, Debug, PartialEq)]
 pub struct GiteaConfig {
-    pub api_url: String,
+    pub url: String,
     pub token: String,
     pub username: String,
     pub password: String,
@@ -58,7 +58,7 @@ mod tests {
         assert_eq!(config.repositories, vec!["repo1", "repo2"]);
         assert_eq!(config.output_dir, "/tmp/output");
         assert_eq!(config.gitea, Some(GiteaConfig {
-            api_url: "https://gitea.example.com".to_string(),
+            url: "https://gitea.example.com".to_string(),
             token: "abcdef123456".to_string(),
             username: "testuser".to_string(),
             password: "testpassword".to_string(),
