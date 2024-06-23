@@ -5,7 +5,7 @@ mod gitea;
 mod github;
 use clap::{Arg, Command};
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() {
     let matches = Command::new("archivum")
         .version("0.1.0")
         .author("Your Name <your.email@example.com>")
@@ -26,11 +26,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     if let Some(("mirror", sub_matches)) = matches.subcommand() {
         let config_path = sub_matches.get_one::<String>("config").expect("required");
-        let config = config::Config::from_file(config_path)?;
-        commands::mirror::execute(&config)?;
+        match config::Config::from_file(config_path) {
+            Ok(config) => {
+                if let Err(e) = commands::mirror::execute(&config) {
+                    eprintln!("Error executing mirror command: {}", e);
+                    std::process::exit(1);
+                }
+            }
+            Err(e) => {
+                eprintln!("Error reading configuration file: {}", e);
+                eprintln!("Make sure the file '{}' exists and is properly formatted.", config_path);
+                std::process::exit(1);
+            }
+        }
     } else {
-        eprintln!("No valid subcommand was used.");
+        eprintln!("No valid subcommand was used. Use 'archivum mirror' to run the mirror command.");
+        std::process::exit(1);
     }
-
-    Ok(())
 }
