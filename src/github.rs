@@ -1,32 +1,33 @@
-use duct::cmd;
-use serde_json::Value;
+use std::process::Command;
+use reqwest::blocking::Client;
 
 pub fn get_starred_repositories() -> Result<Vec<String>, Box<dyn std::error::Error>> {
-    let output = cmd!(
-        "gh",
-        "api",
-        "/user/starred?per_page=100",
-        "-q",
-        ".[].full_name"
-    )
-    .read()?;
-    let repos = output
-        .lines()
-        .map(|line| line.to_string())
-        .collect::<Vec<String>>();
+    let client = Client::new();
+    let response = client
+        .get("https://api.github.com/user/starred?per_page=100")
+        .header("User-Agent", "archivum")
+        .send()?;
+
+    let repos: Vec<serde_json::Value> = response.json()?;
+    let repos = repos
+        .into_iter()
+        .filter_map(|repo| repo["full_name"].as_str().map(|s| s.to_string()))
+        .collect();
     Ok(repos)
 }
 
 pub fn get_repositories(user_or_org: &str) -> Result<Vec<String>, Box<dyn std::error::Error>> {
-    let output = cmd!("gh", "repo", "list", user_or_org, "--json", "name").read()?;
-    let repos = serde_json::from_str::<Vec<Value>>(&output)?
+    let client = Client::new();
+    let url = format!("https://api.github.com/users/{}/repos?per_page=100", user_or_org);
+    let response = client
+        .get(&url)
+        .header("User-Agent", "archivum")
+        .send()?;
+
+    let repos: Vec<serde_json::Value> = response.json()?;
+    let repos = repos
         .into_iter()
-        .map(|repo| {
-            repo["name"]
-                .as_str()
-                .expect("Expected a string")
-                .to_string()
-        })
-        .collect::<Vec<String>>();
+        .filter_map(|repo| repo["name"].as_str().map(|s| s.to_string()))
+        .collect();
     Ok(repos)
 }
