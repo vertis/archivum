@@ -5,7 +5,7 @@ mod github;
 use crate::gitea::{
     check_repo_exists, create_org_if_no_conflict, create_repo,
 };
-use crate::github::{get_repositories, get_starred_repositories};
+use crate::github::get_starred_repositories;
 use clap::{arg, command, value_parser};
 use std::path::PathBuf;
 
