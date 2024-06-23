@@ -11,16 +11,24 @@ pub fn get_starred_repositories() -> Result<Vec<String>, Box<dyn std::error::Err
     }
 
     let stdout = String::from_utf8(output.stdout)?;
-    let repos: Value = serde_json::from_str(&stdout)?;
+    let mut repos = Vec::new();
 
-    if let Value::Array(repos) = repos {
-        let repos = repos
-            .into_iter()
-            .filter_map(|repo| repo["full_name"].as_str().map(|s| s.to_string()))
-            .collect();
-        Ok(repos)
+    for line in stdout.lines() {
+        if let Ok(json) = serde_json::from_str::<Value>(line) {
+            if let Value::Array(array) = json {
+                for repo in array {
+                    if let Some(full_name) = repo["full_name"].as_str() {
+                        repos.push(full_name.to_string());
+                    }
+                }
+            }
+        }
+    }
+
+    if repos.is_empty() {
+        Err("No repositories found or unexpected response format from GitHub API".into())
     } else {
-        Err("Unexpected response format from GitHub API".into())
+        Ok(repos)
     }
 }
 

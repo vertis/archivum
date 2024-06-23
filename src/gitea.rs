@@ -1,5 +1,4 @@
 use reqwest::blocking::Client;
-use std::process::Command;
 
 pub fn create_org(url: &str, token: &str, org_name: &str) -> bool {
     let client = Client::new();
