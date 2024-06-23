@@ -77,12 +77,6 @@ fn clone_from_github(user_or_org: &str, repo: &str, repo_path: &str) {
     }
 }
 
-fn download_from_gitea(config: &GiteaConfig, org_name: &str, repo_name: &str, repo_path: &str) {
-    let gitea_url = format!("{}/{}/{}.git", config.url, org_name, repo_name);
-    if let Err(e) = cmd!("git", "clone", "--mirror", &gitea_url, repo_path).run() {
-        eprintln!("Failed to download repository from Gitea {}: {}", repo_name, e);
-    }
-}
 
 fn update_repository(repo_path: &str, repo: &str) {
     if let Err(e) = cmd!("git", "--git-dir", repo_path, "fetch", "--all").run() {
