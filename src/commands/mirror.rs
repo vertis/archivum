@@ -7,28 +7,15 @@ use crate::gitea::{create_org_if_no_conflict, check_repo_exists, create_repo};
 pub async fn execute(config: &Config) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let output_dir = Path::new(&config.output_dir);
 
+    // Process users and organizations
     let mut tasks = Vec::new();
-
-    // Process users
-    for user in &config.users {
-        let user = user.clone();
+    for user_or_org in config.users.iter().chain(config.organizations.iter()) {
+        let user_or_org = user_or_org.clone();
         let output_dir = output_dir.to_path_buf();
         let gitea_config = config.gitea.clone();
         tasks.push(tokio::spawn(async move {
-            let repos = get_repositories(&user).await?;
-            actions::process_repositories(&repos, &output_dir.join(&user).to_string_lossy(), &user, gitea_config.as_ref());
-            Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
-        }));
-    }
-
-    // Process organizations
-    for org in &config.organizations {
-        let org = org.clone();
-        let output_dir = output_dir.to_path_buf();
-        let gitea_config = config.gitea.clone();
-        tasks.push(tokio::spawn(async move {
-            let repos = get_repositories(&org).await?;
-            actions::process_repositories(&repos, &output_dir.join(&org).to_string_lossy(), &org, gitea_config.as_ref());
+            let repos = get_repositories(&user_or_org).await?;
+            actions::process_repositories(&repos, &output_dir.join(&user_or_org).to_string_lossy(), &user_or_org, gitea_config.as_ref());
             Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
         }));
     }
