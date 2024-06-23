@@ -14,17 +14,60 @@ fn process_repository(repo: &str, output_dir: &str, user_or_org: &str, gitea_con
     let repo_dir = Path::new(&repo_path);
 
     if let Some(config) = gitea_config {
-        download_from_gitea(config, user_or_org, repo, &repo_path);
+        if check_repo_exists_in_gitea(config, user_or_org, repo) {
+            clone_from_gitea(config, user_or_org, repo, &repo_path);
+        } else {
+            clone_from_github(user_or_org, repo, &repo_path);
+        }
+    } else {
+        clone_from_github(user_or_org, repo, &repo_path);
     }
 
     if repo_dir.exists() {
         update_repository(&repo_path, repo);
-    } else {
-        clone_repository(user_or_org, repo, &repo_path);
     }
 
     if let Some(config) = gitea_config {
         push_to_gitea(config, &repo_path, user_or_org, repo);
+    }
+}
+
+fn check_repo_exists_in_gitea(config: &GiteaConfig, user_or_org: &str, repo: &str) -> bool {
+    // Implement this function to check if the repo exists in Gitea
+    // You can use the Gitea API to check for the repository's existence
+    // Return true if the repo exists, false otherwise
+    // For now, we'll return false as a placeholder
+    false
+}
+
+fn clone_from_gitea(config: &GiteaConfig, user_or_org: &str, repo: &str, repo_path: &str) {
+    let gitea_url = format!("{}/{}/{}.git", config.api_url, user_or_org, repo);
+    if let Err(e) = cmd!("git", "clone", "--mirror", &gitea_url, repo_path).run() {
+        eprintln!("Failed to clone repository from Gitea {}: {}", repo, e);
+    }
+}
+
+fn clone_from_github(user_or_org: &str, repo: &str, repo_path: &str) {
+    if let Err(e) = cmd!(
+        "git",
+        "clone",
+        "--mirror",
+        &format!("https://github.com/{}/{}.git", user_or_org, repo),
+        repo_path
+    )
+    .run()
+    {
+        eprintln!("Failed to clone repository from GitHub {}: {}", repo, e);
+    }
+    // Initialize and fetch LFS objects after cloning
+    if let Err(e) = cmd!("git", "lfs", "install").run() {
+        eprintln!(
+            "Failed to initialize Git LFS for repository {}: {}",
+            repo, e
+        );
+    }
+    if let Err(e) = cmd!("git", "lfs", "fetch", "--all", repo_path).run() {
+        eprintln!("Failed to fetch LFS objects for repository {}: {}", repo, e);
     }
 }
 
