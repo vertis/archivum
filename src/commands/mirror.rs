@@ -1,8 +1,9 @@
-use crate::config::Config;
+use crate::config::{Config, GiteaConfig};
 use crate::actions;
 use crate::github::get_repositories;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use crate::gitea::{create_org_if_no_conflict, check_repo_exists, create_repo};
+use futures::future::{self, FutureExt};
 
 pub async fn execute(config: &Config) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let output_dir = Path::new(&config.output_dir);
@@ -13,7 +14,7 @@ pub async fn execute(config: &Config) -> Result<(), Box<dyn std::error::Error + 
         let user_or_org = user_or_org.clone();
         let output_dir = output_dir.to_path_buf();
         let gitea_config = config.gitea.clone();
-        tasks.push(process_user_or_org(user_or_org, output_dir, gitea_config));
+        tasks.push(process_user_or_org(user_or_org, output_dir, gitea_config).boxed());
     }
 
     // Process individual repositories
@@ -21,11 +22,11 @@ pub async fn execute(config: &Config) -> Result<(), Box<dyn std::error::Error + 
         let full_repo_name = full_repo_name.clone();
         let output_dir = output_dir.to_path_buf();
         let gitea_config = config.gitea.clone();
-        tasks.push(process_individual_repo(full_repo_name, output_dir, gitea_config));
+        tasks.push(process_individual_repo(full_repo_name, output_dir, gitea_config).boxed());
     }
 
     // Wait for all tasks to complete
-    futures::future::try_join_all(tasks).await?;
+    future::try_join_all(tasks).await?;
 
     // Create Gitea organizations and repositories if configuration is provided
     if let Some(gitea_config) = &config.gitea {
