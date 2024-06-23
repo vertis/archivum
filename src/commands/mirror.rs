@@ -1,7 +1,7 @@
 use crate::config::{Config, GiteaConfig};
 use crate::actions;
 use crate::github::get_repositories;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use crate::gitea::{create_org_if_no_conflict, check_repo_exists, create_repo};
 
 pub fn execute(config: &Config) -> Result<(), Box<dyn std::error::Error>> {
