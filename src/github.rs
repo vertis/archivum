@@ -1,4 +1,3 @@
-use std::process::Command;
 use reqwest::blocking::Client;
 
 pub fn get_starred_repositories() -> Result<Vec<String>, Box<dyn std::error::Error>> {
