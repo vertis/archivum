@@ -96,9 +96,10 @@ fn main() {
 
         match matches.subcommand() {
             Some(("download", sub_matches)) => {
-                let user_or_org = sub_matches.get_one::<String>("user-org").expect("required");
-                let base_output_dir = sub_matches.get_one::<PathBuf>("basedir").expect("required");
-                crate::commands::download::execute(user_or_org, base_output_dir);
+                crate::commands::download::execute(
+                    sub_matches.get_one::<String>("user-org").expect("required"),
+                    sub_matches.get_one::<PathBuf>("basedir").expect("required"),
+                );
             }
             Some(("download-repo", sub_matches)) => {
                 let user_or_org = sub_matches.get_one::<String>("user-org").expect("required");
