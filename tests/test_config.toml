@@ -1,0 +1,12 @@
+github_token = "test_token"
+base_dir = "/test/base/dir"
+destinations = ["github.com", "gitlab.com"]
+starred_repos = ["user1/repo1", "user2/repo2"]
+
+[[repos_to_mirror]]
+user_or_org = "user1"
+repo_name = "repo1"
+
+[[repos_to_mirror]]
+user_or_org = "user2"
+repo_name = "repo2"
