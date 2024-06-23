@@ -17,9 +17,13 @@ pub fn get_starred_repositories() -> Result<Vec<String>, Box<dyn std::error::Err
     Ok(repos)
 }
 
-pub fn get_repositories(user_or_org: &str) -> Result<Vec<String>, Box<dyn std::error::Error>> {
-    let output = cmd!("gh", "repo", "list", user_or_org, "--json", "name").read()?;
-    let repos = serde_json::from_str::<Vec<Value>>(&output)?
+pub async fn get_repositories(user_or_org: &str) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let output = tokio::process::Command::new("gh")
+        .args(&["repo", "list", user_or_org, "--json", "name"])
+        .output()
+        .await?;
+    let output_str = String::from_utf8(output.stdout)?;
+    let repos = serde_json::from_str::<Vec<Value>>(&output_str)?
         .into_iter()
         .map(|repo| {
             repo["name"]
