@@ -31,7 +31,7 @@ fn process_user_or_org(
     gitea_config: Option<&GiteaConfig>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let repos = get_repositories(user_or_org)?;
-    actions::process_repositories(&repos, &output_dir.join(user_or_org).to_string_lossy(), user_or_org, gitea_config);
+    actions::process_repositories(&repos, &output_dir.join(user_or_org).to_string_lossy(), user_or_org, gitea_config)?;
     Ok(())
 }
 
@@ -44,7 +44,7 @@ fn process_individual_repo(
     if split.len() == 2 {
         let user_or_org = split[0];
         let repo = split[1];
-        actions::process_repositories(&[repo.to_string()], &output_dir.join(user_or_org).to_string_lossy(), user_or_org, gitea_config);
+        actions::process_repositories(&[repo.to_string()], &output_dir.join(user_or_org).to_string_lossy(), user_or_org, gitea_config)?;
     } else {
         eprintln!("Invalid repository name format: {}", full_repo_name);
     }
