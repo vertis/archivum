@@ -28,7 +28,9 @@ fn process_repository(repo: &str, output_dir: &str, user_or_org: &str, gitea_con
     }
 
     if let Some(config) = gitea_config {
-        push_to_gitea(config, &repo_path, user_or_org, repo);
+        if let Err(e) = push_to_gitea(config, &repo_path, user_or_org, repo) {
+            eprintln!("Failed to push repository to Gitea: {}", e);
+        }
     }
 }
 
