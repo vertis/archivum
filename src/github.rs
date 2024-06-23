@@ -2,13 +2,21 @@ use std::process::Command;
 use serde_json::Value;
 
 pub fn get_starred_repositories() -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let args = &["api", "user/starred", "--paginate"];
+    println!("Executing command: gh {}", args.join(" "));
+    
     let output = Command::new("gh")
-        .args(&["api", "user/starred", "--paginate"])
+        .args(args)
         .output()?;
 
     if !output.status.success() {
-        return Err(format!("GitHub CLI command failed: {}", String::from_utf8_lossy(&output.stderr)).into());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        println!("Command failed. Error output: {}", stderr);
+        return Err(format!("GitHub CLI command failed: {}", stderr).into());
     }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    println!("Command output: {}", stdout);
 
     let stdout = String::from_utf8(output.stdout)?;
     let mut repos = Vec::new();
