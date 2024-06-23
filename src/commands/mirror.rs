@@ -60,7 +60,7 @@ pub async fn execute(config: &Config) -> Result<(), Box<dyn std::error::Error>> 
                     }
 
                     // Mirror push the repository
-                    if let Err(e) = mirror_push_repo(&repo_path, &gitea_config.api_url, org_name, repo_name).await {
+                    if let Err(e) = mirror_push_repo(&repo_path, &gitea_config.api_url, org_name, repo_name, &gitea_config.username, &gitea_config.password).await {
                         eprintln!("Failed to mirror push repository {}/{}: {}", org_name, repo_name, e);
                     } else {
                         println!("Successfully mirrored repository {}/{} to destination.", org_name, repo_name);
