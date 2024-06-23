@@ -1,38 +1,19 @@
-use std::process::Command;
-use serde_json::Value;
+use duct::cmd;
 
 pub fn get_starred_repositories() -> Result<Vec<String>, Box<dyn std::error::Error>> {
-    let args = &["api", "user/starred", "--paginate"];
-    println!("Executing command: gh {}", args.join(" "));
-    
-    let output = Command::new("gh")
-        .args(args)
-        .output()?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        println!("Command failed. Error output: {}", stderr);
-        return Err(format!("GitHub CLI command failed: {}", stderr).into());
-    }
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    println!("Command output: {}", stdout);
-
-    let stdout = String::from_utf8(output.stdout)?;
-    let repos: Vec<String> = stdout
+    let output = cmd!(
+        "gh",
+        "api",
+        "/user/starred?per_page=100",
+        "-q",
+        ".[].full_name"
+    )
+    .read()?;
+    let repos = output
         .lines()
-        .filter_map(|line| {
-            serde_json::from_str::<Value>(line)
-                .ok()
-                .and_then(|json| json["full_name"].as_str().map(String::from))
-        })
-        .collect();
-
-    if repos.is_empty() {
-        Err("No repositories found in the GitHub API response".into())
-    } else {
-        Ok(repos)
-    }
+        .map(|line| line.to_string())
+        .collect::<Vec<String>>();
+    Ok(repos)
 }
 
 pub fn get_repositories(user_or_org: &str) -> Result<Vec<String>, Box<dyn std::error::Error>> {
