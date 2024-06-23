@@ -121,7 +121,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             Some(("mirror", sub_matches)) => {
                 let config_path = sub_matches.get_one::<PathBuf>("config").expect("required");
                 let config = config::Config::from_file(config_path)?;
-                crate::commands::mirror::execute(&config).await?;
+                if let Err(e) = crate::commands::mirror::execute(&config).await {
+                    eprintln!("Error executing mirror command: {}", e);
+                    std::process::exit(1);
+                }
             }
             _ => eprintln!("No valid subcommand was used."),
         }
