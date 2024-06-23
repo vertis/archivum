@@ -7,6 +7,10 @@ pub fn get_starred_repositories() -> Result<Vec<String>, Box<dyn std::error::Err
         .header("User-Agent", "archivum")
         .send()?;
 
+    if !response.status().is_success() {
+        return Err(format!("GitHub API request failed with status: {}", response.status()).into());
+    }
+
     let repos: serde_json::Value = response.json()?;
     if let serde_json::Value::Array(repos) = repos {
         let repos = repos

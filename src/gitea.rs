@@ -72,19 +72,3 @@ pub fn create_org_if_no_conflict(url: &str, token: &str, org_name: &str) -> Resu
     }
 }
 
-pub fn mirror_push_repo(
-    repo_path: &std::path::Path,
-    url: &str,
-    org_name: &str,
-    repo_name: &str,
-    username: &str,
-    password: &str,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let repo_url = format!("{}/{}/{}", url, org_name, repo_name);
-    let authenticated_repo_url = format!("http://{}:{}@{}", username, password, &repo_url[7..]);
-    Command::new("git")
-        .args(&["push", "--mirror", &authenticated_repo_url])
-        .current_dir(repo_path)
-        .output()?;
-    Ok(())
-}
