@@ -3,7 +3,6 @@ mod commands;
 mod config;
 mod gitea;
 mod github;
-use crate::gitea;
 use clap::{arg, command, value_parser};
 use std::path::PathBuf;
 
