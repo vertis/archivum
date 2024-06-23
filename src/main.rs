@@ -98,7 +98,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         arg!(
                             -c --config <CONFIG_FILE> "Specifies the path to the configuration file"
                         )
-                        .required(true)
+                        .required(false)
+                        .default_value("config.toml")
                         .value_parser(value_parser!(PathBuf)),
                     ),
             )
