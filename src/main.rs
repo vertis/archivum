@@ -3,7 +3,7 @@ mod commands;
 mod config;
 mod gitea;
 mod github;
-use clap::{Arg, Command, ArgMatches};
+use clap::{Arg, Command};
 
 fn main() {
     let matches = Command::new("archivum")
