@@ -293,7 +293,7 @@ fn main() {
                             }
 
                             // Mirror push the repository
-                            if let Err(e) = mirror_push_repo(&repo_path, destination, org_name, repo_name).await {
+                            if let Err(e) = gitea::mirror_push_repo(&repo_path, destination, org_name, repo_name).await {
                                 eprintln!("Failed to mirror push repository {}/{}: {}", org_name, repo_name, e);
                             } else {
                                 println!("Successfully mirrored repository {}/{} to destination.", org_name, repo_name);
