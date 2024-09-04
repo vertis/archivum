@@ -1,0 +1,61 @@
+# List of GitHub users to mirror
+users = ["vertis", "simonw", "ggerganov"]
+
+# List of GitHub organizations to mirror
+organizations = [
+  'QwenLM',
+  'mistralai',
+  "Mintplex-Labs",
+  "mlc-ai",
+  "unslothai",
+  "meta-llama",
+  "OpenAI",
+  "EleutherAI",
+  "microsoft",
+  "pytorch",
+  "tensorflow",
+  "keras-team",
+  "huggingface",
+  "jina-ai",
+  "replicate",
+  "run-llama",
+  "anthropics",
+  "cohere-ai",
+  "google-deepmind",
+  "google-research",
+  "stability-ai",
+  "facebookresearch",
+  "salesforce",
+  "NVIDIA",
+  "IBM",
+  "bigscience-workshop",
+  "LAION-AI",
+  "Lightning-AI",
+  "mosaicml",
+  "stanford-crfm",
+  "google-gemini",
+  "google",
+  "databrickslabs",
+  "deepset-ai",
+  "langchain-ai",
+  "lm-sys",
+  "THUDM",
+  "tatsu-lab",
+  "togethercomputer",
+  "vllm-project",
+  "oobabooga",
+  "turboderp",
+  "BerriAI",
+]
+
+# List of specific repositories to mirror (in the format "owner/repo")
+repositories = []
+
+# Output directory for mirrored repositories
+output_dir = "./mirror"
+
+[gitea]
+token = "bf88e1f7759c52fdd08d3fc8e4105f1a0a689987"
+url = "http://archivist.local:8086"
+username = "archivum"
+password = "4rch1v1st"
