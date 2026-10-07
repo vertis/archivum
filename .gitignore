@@ -2,3 +2,5 @@
 mirror
 config.toml
 mirror-elmo
+__pycache__/
+*.pyc

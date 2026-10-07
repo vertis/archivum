@@ -33,8 +33,73 @@ each occupy approximately 641.3 GiB:
 /home/vertis/huggingface/deepseek-ai/DeepSeek-R1-Zero
 ```
 
-No model data was deleted. Deletion or relocation needs the owner's decision.
-Freeing space is a prerequisite to the full Storytold import.
+The owner subsequently authorized moving both models to the attached T9 SSD,
+and moving T9's `mirror-elmo` archive into the Pi's Gitea. The queued workflow
+below verifies every file before removing any original copy.
+
+## T9 swap in progress
+
+T9 is ExFAT, volume UUID `756E36F8-3B4F-39BC-9A19-E947106EAA59`, mounted at
+`/Volumes/T9`. Each model has approximately 688.6 billion bytes / 641.3 GiB.
+`mirror-elmo` contains 2,892 bare Git repositories (18F: 1,209, GSA: 1,028,
+GSA-TTS: 99, NASA: 556), totaling 106.5 billion bytes / 99.2 GiB of file contents,
+and occupies approximately 119.4 GiB on ExFAT. No LFS object directories or Git
+object alternates were found in that source archive. This imports the existing
+Git archive; it does not reconstruct missing GitHub metadata or LFS data.
+
+Operation logs and machine-readable status files on the Mac:
+
+For a concise live summary, run `python3 scripts/swap-status.py` from this checkout.
+
+```
+/Users/vertis/Documents/dev/archivum/mirror/operations/t9-swap-2026-10-07/
+```
+
+`r1-zero-rsync.log` is the initial copy progress. `pipeline.log` is the supervisor
+log. `DeepSeek-R1-Zero-status.json`, `mirror-elmo-status.json`, and
+`DeepSeek-R1-status.json` record subsequent phases. The Mac is kept awake with
+`caffeinate`; keep it powered, its lid open, and T9 connected. The supervisor
+fails closed if T9's mount identity changes or any verification fails.
+
+The queue does the following:
+
+1. Resume the first copy into `T9/huggingface/deepseek-ai/DeepSeek-R1-Zero`.
+2. Verify every file with SHA-256. For model shards, the expected digest comes
+   from the original Hugging Face LFS metadata; other files are hashed on the Pi.
+3. Recheck that the Pi source inventory has not changed, then remove only the
+   verified `DeepSeek-R1-Zero` source directory.
+4. Start `archivum-storytold.service` on the Pi.
+5. Copy `T9/mirror-elmo` into the Gitea volume's
+   `/data/archivum-import/mirror-elmo`, verify every file with SHA-256, then remove
+   the verified T9 source. This raw archive remains on the Pi permanently.
+6. Start `archivum-mirror-elmo.service`, which creates private Gitea repositories,
+   pushes all refs without pruning unrelated refs, compares source/destination
+   refs, and runs Git fsck. A separate hardlinked view filters AppleDouble files
+   so they cannot be mistaken for Git pack/index files; raw files are retained.
+7. Wait until T9 has room for the second model plus 16 GiB headroom, then copy,
+   hash-verify, and remove only the verified Pi copy of `DeepSeek-R1`.
+
+The Storytold and mirror-elmo Gitea jobs run independently on the Pi after being
+started. A completed storage-move pipeline does not mean their imports have
+finished. Inspect their reports and systemd state separately. Import failures
+retain all staged source data and appear in the reports.
+
+The first real local-import test preserved all 12 refs of
+`GSA/json-schema-web-component`, including six pull-request refs. Gitea's policy
+disabling local-path migrations was left unchanged; imports use its normal API
+and authenticated Git HTTP pushes.
+
+To inspect the local import:
+
+```sh
+./scripts/pi.sh 'systemctl status archivum-mirror-elmo.service --no-pager'
+./scripts/pi.sh 'journalctl -u archivum-mirror-elmo.service -n 30 --no-pager'
+./scripts/pi.sh 'cat ~/.local/share/archivum/mirror-elmo-import.json'
+```
+
+Do not launch a second copy of the pipeline. If a phase fails, inspect the status
+and verification files before resuming: a successfully verified previous phase
+may already have removed its original source.
 
 ## Storytold snapshot
 

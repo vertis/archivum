@@ -1,0 +1,13 @@
+[Unit]
+Description=Import preserved mirror-elmo repositories into Gitea
+After=docker.service network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/home/vertis/dev/archivum
+ExecStart=/usr/bin/flock --nonblock /home/vertis/.local/share/archivum/mirror-elmo-import.lock /usr/bin/python3 /home/vertis/dev/archivum/scripts/import_local_repos.py
+TimeoutStartSec=infinity
+UMask=0022
+Nice=15
