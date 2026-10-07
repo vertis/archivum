@@ -93,6 +93,46 @@ If no target is specified, it will build for your current architecture.
 
 ## Usage
 
+### Preservation snapshots, including GitHub metadata
+
+`archivum archive -c config.storytold.toml` uses Gitea's GitHub migration API to
+import Git history, Git LFS objects, available wikis, issues and comments, labels,
+milestones, pull requests and reviews, and releases with uploaded assets. Both
+`gh` authentication and a Gitea API token are required. See
+`config.storytold.toml.example` and [the Pi runbook](docs/pi-runbook.md).
+
+Imports are private, non-mirroring snapshots: subsequent upstream deletion or
+force pushes cannot automatically remove the imported history. A rerun resumes
+the initial import; it does **not** refresh an already imported snapshot.
+Existing repositories without a matching successful checkpoint are never
+overwritten. Use a separate Gitea instance or explicitly plan a new destination
+for a later independent snapshot.
+
+`output_dir/archive-report.json` records the selected repositories, source
+metadata, destination IDs, and per-repository import outcomes. Failed imports
+produce a nonzero exit code and do not prevent attempts on the remaining
+repositories. The report records successful API imports, **not** an independent
+integrity audit. Verify Git refs, object integrity, release assets, and metadata
+counts before calling a backup complete.
+
+Coverage depends on the Gitea version and what GitHub exposes to the authenticated
+account. GitHub Discussions, Actions artifacts/logs, packages, private settings,
+and the contents of external links or issue attachments are not covered by this
+command. Submodule definitions are preserved, but independently hosted submodule
+repositories must be included separately in the configuration. GitHub-hosted
+metadata is converted to Gitea's data model, not retained as a raw API export.
+
+The Dockerfile can build a CLI image (`docker build -t archivum .`) or an ARM64
+binary for the Pi without compiling on its nearly-full disk:
+
+```sh
+docker build --platform linux/arm64 --target binary --output type=local,dest=target/pi .
+```
+
+When using the CLI image, mount the configuration, output directory, and GitHub
+CLI authentication directory, or supply `GH_TOKEN` at runtime. Credentials and
+existing mirrors are excluded from the image build context.
+
 Archivum supports several commands for mirroring and downloading repositories. Each command can be run with an optional configuration file. If no configuration file is specified, it will use the default `config.toml` in the current directory.
 
 ### Mirror Repositories

@@ -5,6 +5,7 @@ pub fn get_starred_repositories() -> Result<Vec<String>, Box<dyn std::error::Err
         "gh",
         "api",
         "/user/starred?per_page=100",
+        "--paginate",
         "-q",
         ".[].full_name"
     )

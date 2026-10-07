@@ -1,0 +1,12 @@
+users = []
+organizations = ["storytold"]
+repositories = []
+include_starred = false
+output_dir = "/home/vertis/.local/share/archivum/storytold"
+
+[gitea]
+url = "http://localhost:8086"
+token = "REPLACE_WITH_GITEA_TOKEN"
+username = "archivum"
+# archive uses the API token, so it does not need the account password.
+password = ""

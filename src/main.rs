@@ -9,9 +9,19 @@ use clap::{Arg, ArgMatches, Command};
 
 fn main() {
     let matches = Command::new("archivum")
-        .version("0.1.0")
+        .version(env!("CARGO_PKG_VERSION"))
         .author("Your Name <your.email@example.com>")
         .about("Mirrors GitHub repositories for a specified user or organization")
+        .subcommand(
+            Command::new("archive")
+                .about("Preserves GitHub repositories and their metadata as Gitea snapshots")
+                .arg(
+                    Arg::new("config")
+                        .short('c')
+                        .long("config")
+                        .default_value("config.toml"),
+                ),
+        )
         .subcommand(
             Command::new("mirror")
                 .about("Mirrors repositories based on the configuration file")
@@ -92,6 +102,7 @@ fn main() {
         .get_matches();
 
     match matches.subcommand() {
+        Some(("archive", sub_matches)) => execute_command(sub_matches, commands::archive::execute),
         Some(("mirror", sub_matches)) => execute_command(sub_matches, commands::mirror::execute),
         Some(("download", sub_matches)) => {
             execute_command(sub_matches, commands::download::execute)
@@ -101,7 +112,7 @@ fn main() {
             execute_command(sub_matches, commands::download_repo::execute)
         }
         _ => {
-            eprintln!("No valid subcommand was used. Use 'archivum mirror', 'archivum download', 'archivum upload', or 'archivum download_repo' to run the commands.");
+            eprintln!("No valid subcommand was used. Run 'archivum --help' to see the available commands.");
             std::process::exit(1);
         }
     }
