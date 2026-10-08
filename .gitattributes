@@ -1,0 +1,2 @@
+# Unified-diff context markers intentionally precede blank lines and Go tabs.
+scripts/gitea-1.21.4-recovery.patch -whitespace
