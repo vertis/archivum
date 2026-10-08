@@ -37,7 +37,14 @@ The owner subsequently authorized moving both models to the attached T9 SSD,
 and moving T9's `mirror-elmo` archive into the Pi's Gitea. The queued workflow
 below verifies every file before removing any original copy.
 
-## T9 swap in progress
+## T9 swap complete
+
+Both models were moved to T9 and every file passed SHA-256 verification before
+the Pi originals were removed. The raw `mirror-elmo` archive was likewise
+verified on the Pi before its T9 original was removed. All 2,892 repositories
+subsequently passed the Gitea import's ref comparison and Git fsck checks.
+The storage swap completed on 2026-10-08; the recovery jobs below run entirely
+on the Pi and do not require the Mac or T9.
 
 T9 is ExFAT, volume UUID `756E36F8-3B4F-39BC-9A19-E947106EAA59`, mounted at
 `/Volumes/T9`. Each model has approximately 688.6 billion bytes / 641.3 GiB.
@@ -57,9 +64,9 @@ For a concise live summary, run `python3 scripts/swap-status.py` from this check
 
 `r1-zero-rsync.log` is the initial copy progress. `pipeline.log` is the supervisor
 log. `DeepSeek-R1-Zero-status.json`, `mirror-elmo-status.json`, and
-`DeepSeek-R1-status.json` record subsequent phases. The Mac is kept awake with
-`caffeinate`; keep it powered, its lid open, and T9 connected. The supervisor
-fails closed if T9's mount identity changes or any verification fails.
+`DeepSeek-R1-status.json` record subsequent phases. During transfers, the Mac
+supervisor uses `caffeinate` and fails closed if T9's mount identity changes or
+any verification fails. That transfer supervisor has finished.
 
 The queue does the following:
 
@@ -174,3 +181,74 @@ and GitHub tokens out of Git, image layers, command arguments, and logs.
 Gitea has not been upgraded as part of recovery. Before a future upgrade, back up
 both the database and `/data` volume together and verify that they restore. Do
 not apply the repository's old Compose file to this existing installation.
+
+## Import recovery on 2026-10-08
+
+The initial pass imported 39 repositories; `artcraft` failed while downloading a
+pull-request patch and `storyteller-bevy` deadlocked while processing review
+comments. Gitea 1.21.4's review importer starts concurrent reads through the same
+Git repository object. A process stack dump confirmed a blocked cat-file read
+and unfinished pipe writers. The recovery build serializes review-diff reads
+through temporary files and retries interrupted patch downloads.
+
+Independent disk checks also found that the old GitHub importer saved redirect
+URL strings as release files. Its allowlist did not recognize
+`release-assets.githubusercontent.com`, and attachment sizes in the database
+still described the original files. **API asset counts and sizes alone did not
+prove the files were preserved.** The recovery build accepts the exact GitHub
+asset host, rejects unexpected hosts and HTTP errors, and checks bytes written.
+
+`scripts/gitea-1.21.4-recovery.patch` records the changes and a regression test.
+The base release source archive's SHA-256 is
+`6e4448da6eda1eb407e7041b9b8328ca0ac5e5d6bb8f88bc41dfdaa0c25b852d`.
+The deployed ARM64 binary is version `1.21.4+archivum-recovery`, SHA-256
+`2b9f6edf2bb31d2fe057d1da0beff88aa228435312d283ed4bf1946b2150863a`.
+Gitea's migration and Git module tests passed, including the regression test.
+This is the same database schema as the installed version, not a version upgrade.
+
+Recovery jobs:
+
+- `archivum-release-recovery.service`: download the actual release bytes,
+  verify sizes and available GitHub SHA-256 digests, retain local hashes, and
+  atomically repair attachments while retaining their previous bytes.
+- `archivum-storytold-metadata.service`: preserve raw GitHub repository,
+  issue, PR, comment, review, label, milestone and release JSON.
+- `archivum-storytold-recovery.service`: import the two failed repositories
+  under separate names, independently verify them, then rename them to the
+  canonical names. Original partial repositories are retained with a
+  `-partial-20261008` suffix.
+- `archivum-storytold-finalize.service`: wait for those jobs, refresh the
+  Cadcraft, Deckcraft and Gridcraft snapshots to include all releases, then audit all 41
+  repositories including refs, fsck, LFS hashes and review/comment contents.
+
+The current release inventory contains **732 assets / 73.74 GiB** across 12
+repositories. Completion must be determined from the verification reports,
+not these inventory numbers or a service merely having started.
+
+Reports and retained backups on the Pi are under
+`/home/vertis/.local/share/archivum/storytold/recovery/`:
+
+- `final-status.json`: overall completion or the phase requiring attention.
+- `import-recovery.json`, `release-recovery.json`, `snapshot-report.json`,
+  `verification-report.json`: detailed work and verification checkpoints.
+- `source/storytold/`: original GitHub JSON and independent audit evidence.
+- `gitea-before-recovery.dump`: PostgreSQL backup, with its catalog verified.
+- `app.ini.before-recovery`, `container.before-recovery.json`, and
+  `archive-report.before-recovery.json`: private configuration and state backups.
+
+Inside the Gitea volume, `/data/archivum-recovery/assets/` contains verified
+release bytes indexed by GitHub asset ID. The importer can reuse these through
+the explicit `[migrations] ARCHIVUM_ASSET_CACHE_DIR` setting. Replaced attachment
+bytes are retained in `replaced-attachments/`; the original executable is
+`gitea-original-1.21.4`. No partial repository or old attachment was deleted.
+
+The patched executable survives restarting the existing container. A matching
+local image, `archivum/gitea:1.21.4-recovery-20261008`, was also built from the
+original pinned image without copying credentials into it. If recreating the
+container, use `/home/vertis/.config/archivum/gitea-recovery.compose.yml` as an
+override of `/home/vertis/archivum/gitea-docker-compose.yml` (service `server`).
+Do not recreate it from the unpatched image during recovery.
+
+Generated links now use `http://100.108.235.125:8086/`. The `archivum` password
+was reset and authenticated successfully. Its new value is stored only in the
+Mac user's private `~/.config/archivum/gitea-login.txt`, not in this repository.

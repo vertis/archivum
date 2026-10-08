@@ -1,0 +1,288 @@
+--- a/services/migrations/gitea_uploader.go
++++ b/services/migrations/gitea_uploader.go
+@@ -336,8 +336,11 @@
+ 				if rc == nil {
+ 					return nil
+ 				}
+-				_, err = storage.Attachments.Save(attach.RelativePath(), rc, int64(*asset.Size))
++				written, err := storage.Attachments.Save(attach.RelativePath(), rc, int64(*asset.Size))
+ 				rc.Close()
++				if err == nil && written != int64(*asset.Size) {
++					return fmt.Errorf("release asset size mismatch: expected %d bytes, saved %d", *asset.Size, written)
++				}
+ 				return err
+ 			}()
+ 			if err != nil {
+@@ -546,36 +549,48 @@
+ 	}
+ 
+ 	// Anonymous function to download the patch file (allows us to use defer)
+-	err = func() error {
+-		// if the patchURL is empty there is nothing to download
+-		if pr.PatchURL == "" {
+-			return nil
+-		}
+-
+-		// SECURITY: We will assume that the pr.PatchURL has been checked
+-		// pr.PatchURL maybe a local file - but note EnsureSafe should be asserting that this safe
+-		ret, err := uri.Open(pr.PatchURL) // TODO: This probably needs to use the downloader as there may be rate limiting issues here
+-		if err != nil {
++	for attempt := 0; attempt < 4; attempt++ {
++		err = func() error {
++			// if the patchURL is empty there is nothing to download
++			if pr.PatchURL == "" {
++				return nil
++			}
++
++			// SECURITY: We will assume that the pr.PatchURL has been checked
++			// pr.PatchURL maybe a local file - but note EnsureSafe should be asserting that this safe
++			ret, err := uri.Open(pr.PatchURL) // TODO: This probably needs to use the downloader as there may be rate limiting issues here
++			if err != nil {
++				return err
++			}
++			defer ret.Close()
++
++			pullDir := filepath.Join(g.repo.RepoPath(), "pulls")
++			if err = os.MkdirAll(pullDir, os.ModePerm); err != nil {
++				return err
++			}
++
++			f, err := os.Create(filepath.Join(pullDir, fmt.Sprintf("%d.patch", pr.Number)))
++			if err != nil {
++				return err
++			}
++			defer f.Close()
++
++			// TODO: Should there be limits on the size of this file?
++			_, err = io.Copy(f, ret)
++
+ 			return err
+-		}
+-		defer ret.Close()
+-
+-		pullDir := filepath.Join(g.repo.RepoPath(), "pulls")
+-		if err = os.MkdirAll(pullDir, os.ModePerm); err != nil {
+-			return err
+-		}
+-
+-		f, err := os.Create(filepath.Join(pullDir, fmt.Sprintf("%d.patch", pr.Number)))
+-		if err != nil {
+-			return err
+-		}
+-		defer f.Close()
+-
+-		// TODO: Should there be limits on the size of this file?
+-		_, err = io.Copy(f, ret)
+-
+-		return err
+-	}()
++		}()
++		if err == nil || g.ctx.Err() != nil {
++			break
++		}
++		if attempt < 3 {
++			select {
++			case <-g.ctx.Done():
++				return "", g.ctx.Err()
++			case <-time.After(time.Second * time.Duration(1<<attempt)):
++			}
++		}
++	}
+ 	if err != nil {
+ 		return "", err
+ 	}
+@@ -808,6 +823,25 @@
+ 	}
+ }
+ 
++// migrationReviewPatch finishes each Git read before reusing the repository.
++// The repository's shared cat-file reader is not safe for concurrent GetCommit
++// calls. A temporary file also avoids keeping an arbitrarily large diff in RAM.
++func migrationReviewPatch(repo *git.Repository, baseCommit, headCommit, treePath string, line int64, old bool) (string, error) {
++	f, err := os.CreateTemp("", "gitea-migration-review-*")
++	if err != nil {
++		return "", err
++	}
++	defer os.Remove(f.Name())
++	defer f.Close()
++	if err = git.GetRepoRawDiffForFile(repo, baseCommit, headCommit, git.RawDiffNormal, treePath, f); err != nil {
++		return "", err
++	}
++	if _, err = f.Seek(0, io.SeekStart); err != nil {
++		return "", err
++	}
++	return git.CutDiffAroundLine(f, line, old, setting.UI.CodeCommentLines)
++}
++
+ // CreateReviews create pull request reviews of currently migrated issues
+ func (g *GiteaLocalUploader) CreateReviews(reviews ...*base.Review) error {
+ 	cms := make([]*issues_model.Review, 0, len(reviews))
+@@ -869,21 +903,13 @@
+ 			// SECURITY: The TreePath must be cleaned! use relative path
+ 			comment.TreePath = util.PathJoinRel(comment.TreePath)
+ 
+-			var patch string
+-			reader, writer := io.Pipe()
+-			defer func() {
+-				_ = reader.Close()
+-				_ = writer.Close()
+-			}()
+-			go func(comment *base.ReviewComment) {
+-				if err := git.GetRepoRawDiffForFile(g.gitRepo, pr.MergeBase, headCommitID, git.RawDiffNormal, comment.TreePath, writer); err != nil {
+-					// We should ignore the error since the commit maybe removed when force push to the pull request
+-					log.Warn("GetRepoRawDiffForFile failed when migrating [%s, %s, %s, %s]: %v", g.gitRepo.Path, pr.MergeBase, headCommitID, comment.TreePath, err)
+-				}
+-				_ = writer.Close()
+-			}(comment)
+-
+-			patch, _ = git.CutDiffAroundLine(reader, int64((&issues_model.Comment{Line: int64(line + comment.Position - 1)}).UnsignedLine()), line < 0, setting.UI.CodeCommentLines)
++			patch, patchErr := migrationReviewPatch(g.gitRepo, pr.MergeBase, headCommitID,
++				comment.TreePath, int64((&issues_model.Comment{Line: int64(line + comment.Position - 1)}).UnsignedLine()), line < 0)
++			if patchErr != nil {
++				// Preserve the original GitHub hunk if an old commit is unavailable.
++				patch = comment.DiffHunk
++				log.Warn("Review diff unavailable for PR #%d in %s/%s: %v", pr.Index, g.repoOwner, g.repoName, patchErr)
++			}
+ 
+ 			if comment.CreatedAt.IsZero() {
+ 				comment.CreatedAt = review.CreatedAt
+--- a/services/migrations/github.go
++++ b/services/migrations/github.go
+@@ -10,6 +10,8 @@
+ 	"io"
+ 	"net/http"
+ 	"net/url"
++	"os"
++	"path/filepath"
+ 	"strconv"
+ 	"strings"
+ 	"time"
+@@ -18,6 +20,7 @@
+ 	"code.gitea.io/gitea/modules/log"
+ 	base "code.gitea.io/gitea/modules/migration"
+ 	"code.gitea.io/gitea/modules/proxy"
++	"code.gitea.io/gitea/modules/setting"
+ 	"code.gitea.io/gitea/modules/structs"
+ 
+ 	"github.com/google/go-github/v53/github"
+@@ -330,6 +333,7 @@
+ 
+ 	for _, asset := range rel.Assets {
+ 		assetID := *asset.ID // Don't optimize this, for closure we need a local variable
++		assetSize := asset.GetSize()
+ 		r.Assets = append(r.Assets, &base.ReleaseAsset{
+ 			ID:            asset.GetID(),
+ 			Name:          asset.GetName(),
+@@ -339,6 +343,21 @@
+ 			Created:       asset.CreatedAt.Time,
+ 			Updated:       asset.UpdatedAt.Time,
+ 			DownloadFunc: func() (io.ReadCloser, error) {
++				// Optional administrator-populated cache, verified by the recovery tool.
++				if cache := setting.CfgProvider.Section("migrations").Key("ARCHIVUM_ASSET_CACHE_DIR").String(); cache != "" {
++					f, err := os.Open(filepath.Join(cache, strconv.FormatInt(assetID, 10)))
++					if err == nil {
++						info, statErr := f.Stat()
++						if statErr != nil || !info.Mode().IsRegular() || info.Size() != int64(assetSize) {
++							f.Close()
++							return nil, fmt.Errorf("invalid cached release asset %d", assetID)
++						}
++						return f, nil
++					}
++					if !os.IsNotExist(err) {
++						return nil, err
++					}
++				}
+ 				g.waitAndPickClient()
+ 				readCloser, redirectURL, err := g.getClient().Repositories.DownloadReleaseAsset(g.ctx, g.repoOwner, g.repoName, assetID, nil)
+ 				if err != nil {
+@@ -358,10 +377,11 @@
+ 
+ 				// Prevent open redirect
+ 				if !hasBaseURL(redirectURL, g.baseURL) &&
+-					!hasBaseURL(redirectURL, "https://objects.githubusercontent.com/") {
++					!hasBaseURL(redirectURL, "https://objects.githubusercontent.com/") &&
++					!hasBaseURL(redirectURL, "https://release-assets.githubusercontent.com/") {
+ 					WarnAndNotice("Unexpected AssetURL for assetID[%d] in %s: %s", asset.GetID(), g, redirectURL)
+ 
+-					return io.NopCloser(strings.NewReader(redirectURL)), nil
++					return nil, fmt.Errorf("unexpected release asset download host for asset %d", assetID)
+ 				}
+ 
+ 				g.waitAndPickClient()
+@@ -376,6 +396,10 @@
+ 				}
+ 				if err != nil {
+ 					return nil, err
++				}
++				if resp.StatusCode != http.StatusOK {
++					resp.Body.Close()
++					return nil, fmt.Errorf("release asset %d: HTTP %d", assetID, resp.StatusCode)
+ 				}
+ 				return resp.Body, nil
+ 			},
+--- /dev/null
++++ b/services/migrations/archivum_recovery_test.go
+@@ -0,0 +1,63 @@
++package migrations
++
++import (
++	"context"
++	"fmt"
++	"os"
++	"os/exec"
++	"path/filepath"
++	"strings"
++	"testing"
++	"time"
++
++	"code.gitea.io/gitea/modules/git"
++	"code.gitea.io/gitea/modules/setting"
++	"github.com/stretchr/testify/require"
++)
++
++func TestArchivumReviewDiffSequentialReads(t *testing.T) {
++	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
++	defer cancel()
++	dir := t.TempDir()
++	scratch := t.TempDir()
++	t.Setenv("TMPDIR", scratch)
++	run := func(args ...string) string {
++		c := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
++		b, err := c.CombinedOutput()
++		require.NoError(t, err, string(b))
++		return strings.TrimSpace(string(b))
++	}
++	run("init", "--quiet")
++	run("config", "user.name", "Archive test")
++	run("config", "user.email", "archive@example.invalid")
++	write := func(prefix string) {
++		var body strings.Builder
++		for n := 0; n < 3000; n++ {
++			fmt.Fprintf(&body, "%s-%04d repeated review line\n", prefix, n)
++		}
++		require.NoError(t, os.WriteFile(filepath.Join(dir, "file.txt"), []byte(body.String()), 0600))
++		run("add", "file.txt")
++		run("commit", "--quiet", "-m", prefix)
++	}
++	write("before")
++	base := run("rev-parse", "HEAD")
++	write("after")
++	head := run("rev-parse", "HEAD")
++	repo, err := git.OpenRepository(ctx, dir)
++	require.NoError(t, err)
++	defer repo.Close()
++	oldLines := setting.UI.CodeCommentLines
++	setting.UI.CodeCommentLines = 4
++	defer func() { setting.UI.CodeCommentLines = oldLines }()
++	for n := 0; n < 30; n++ {
++		patch, err := migrationReviewPatch(repo, base, head, "file.txt", 2, false)
++		require.NoError(t, err)
++		require.Contains(t, patch, "+after-0001")
++		commit, err := repo.GetCommit(head)
++		require.NoError(t, err)
++		require.Equal(t, head, commit.ID.String())
++	}
++	entries, err := os.ReadDir(scratch)
++	require.NoError(t, err)
++	require.Empty(t, entries, "temporary diff files must be removed")
++}

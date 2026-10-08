@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 import shutil
+import shlex
 import subprocess
 
 root = Path(__file__).resolve().parents[1]
@@ -32,6 +33,29 @@ for name in ["r1-zero-rsync.log", "DeepSeek-R1-Zero-resume.log",
 
 if Path("/Volumes/T9").is_mount():
     print(f"T9 free: {shutil.disk_usage('/Volumes/T9').free / 1024**3:.1f} GiB")
-subprocess.run([str(root / "scripts/pi.sh"),
-                "systemctl show archivum-storytold.service archivum-mirror-elmo.service -p Id -p ActiveState -p Result"],
-               check=False)
+remote = '''import collections,json,pathlib,subprocess
+base=pathlib.Path('/home/vertis/.local/share/archivum')
+for name in ['storytold/archive-report.json','mirror-elmo-import.json']:
+ path=base/name
+ if path.exists():
+  report=json.loads(path.read_text())
+  print(name,dict(collections.Counter(r.get('status') for r in report['repositories'].values())))
+recovery=base/'storytold/recovery'
+for name in ['import-recovery.json','final-status.json']:
+ path=recovery/name
+ if path.exists():
+  report=json.loads(path.read_text())
+  if 'repositories' in report:
+   print(name,{k:v.get('phase') for k,v in report['repositories'].items()})
+  else: print(name,report)
+path=recovery/'release-recovery.json'
+if path.exists():
+ report=json.loads(path.read_text())
+ print('Verified release files:',len(report['assets']),'/',report['expected_assets'],
+       'GiB:',round(sum(a['bytes'] for a in report['assets'].values())/1024**3,1),
+       'errors:',len(report['errors']))
+subprocess.run(['systemctl','show','archivum-storytold-recovery.service',
+ 'archivum-release-recovery.service','archivum-storytold-finalize.service',
+ '-p','Id','-p','ActiveState','-p','Result'])
+'''
+subprocess.run([str(root / "scripts/pi.sh"), "python3 -c " + shlex.quote(remote)], check=False)
