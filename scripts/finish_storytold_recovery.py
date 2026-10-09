@@ -9,7 +9,7 @@ import tomllib
 from recover_release_assets import BASE, save
 from selected_git import api, sync_git
 from sync_selected import github_token
-from verify_storytold import snapshot, verify
+from verify_storytold import snapshot, snapshot_directory, verify
 
 SCRIPTS = Path(__file__).resolve().parent
 STATE = BASE / 'recovery/final-status.json'
@@ -63,7 +63,7 @@ def main():
             if 'git_refs' not in result.get('gaps', []):
                 continue
             print('Refreshing advanced Git refs:', name, flush=True)
-            source_dir = BASE / 'recovery/source' / name
+            source_dir = snapshot_directory(name)
             source = snapshot(name, token, source_dir, reviews=True)
             repo = api(config, 'repos/' + name)
             if repo['id'] != result['destination_id']:

@@ -12,6 +12,16 @@ import tomllib
 from recover_release_assets import BASE, DATA, get, pages, save, digest
 
 
+def snapshot_directory(name):
+    state_file = BASE / 'recovery/import-recovery.json'
+    state = json.loads(state_file.read_text()) if state_file.exists() else {}
+    selected = state.get('repositories', {}).get(name, {}).get('source_directory')
+    directory = Path(selected) if selected else BASE / 'recovery/source' / name
+    if not directory.resolve().is_relative_to((BASE / 'recovery').resolve()):
+        raise ValueError('Source snapshot must stay inside the recovery directory')
+    return directory
+
+
 def git(path, *args):
     return subprocess.check_output(['git', '-c', 'safe.directory=' + str(path),
         '--git-dir', str(path), *args], text=True, stderr=subprocess.PIPE, timeout=3600)
@@ -176,7 +186,7 @@ def main():
     report_path = BASE / 'recovery' / ('snapshot-report.json' if args.snapshot_only else 'verification-report.json')
     for name in names:
         print('Snapshot and audit:', name, flush=True)
-        directory = BASE / 'recovery/source' / name
+        directory = snapshot_directory(name)
         try:
             source = snapshot(name, token, directory, args.reviews)
             if args.snapshot_only:

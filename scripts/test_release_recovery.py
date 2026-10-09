@@ -1,6 +1,7 @@
 import hashlib
 import http.client
 import io
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -8,6 +9,7 @@ from unittest.mock import patch
 
 import recover_release_assets as recovery
 import recover_storytold as imports
+import verify_storytold as audit
 from verify_storytold import difference
 
 
@@ -17,6 +19,27 @@ class Response(io.BytesIO):
 
 
 class ReleaseRecoveryTests(unittest.TestCase):
+    def test_fresh_import_uses_its_versioned_source_without_replacing_original(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            original = root / 'recovery/source/storytold/cadcraft'
+            fresh = root / 'recovery/source-refresh/attempt/storytold/cadcraft'
+            original.mkdir(parents=True)
+            fresh.mkdir(parents=True)
+            (original / 'issues.json').write_text('[{"title":"old title"}]')
+            (fresh / 'issues.json').write_text('[{"title":"new title"}]')
+            state = root / 'recovery/import-recovery.json'
+            with patch.object(audit, 'BASE', root):
+                self.assertEqual(audit.snapshot_directory('storytold/cadcraft'), original)
+                state.write_text(json.dumps({'repositories': {'storytold/cadcraft': {
+                    'source_directory': str(fresh)}}}))
+                self.assertEqual(audit.snapshot_directory('storytold/cadcraft'), fresh)
+                self.assertIn('old title', (original / 'issues.json').read_text())
+                state.write_text(json.dumps({'repositories': {'storytold/cadcraft': {
+                    'source_directory': str(root / 'recovery/../../outside')}}}))
+                with self.assertRaises(ValueError):
+                    audit.snapshot_directory('storytold/cadcraft')
+
     def test_publish_resumes_between_renames_and_preserves_original(self):
         name = 'storytold/storyteller-bevy'
         candidate = name + imports.SUFFIX

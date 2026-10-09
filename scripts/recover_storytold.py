@@ -9,7 +9,7 @@ import urllib.error
 import urllib.request
 
 from recover_release_assets import BASE, get, save
-from verify_storytold import snapshot, verify
+from verify_storytold import snapshot, snapshot_directory, verify
 
 STATE = BASE / 'recovery/import-recovery.json'
 ORIGINALS = {'storytold/storyteller-bevy': 587, 'storytold/artcraft': 564,
@@ -86,7 +86,7 @@ def main():
             if canonical and canonical['id'] == entry.get('destination_id'):
                 if not entry.get('verification', {}).get('verified'):
                     raise ValueError('Published destination has no verification checkpoint')
-                source = json.loads((BASE / 'recovery/source' / name / 'repository.json').read_text())
+                source = json.loads((snapshot_directory(name) / 'repository.json').read_text())
                 record_complete(name, canonical['id'], source)
                 entry.update(phase='complete', error=None)
                 save(STATE, state)
@@ -107,9 +107,22 @@ def main():
             candidate = api(config, 'repos/' + candidate_name, missing=True)
             if candidate and candidate['id'] != entry.get('destination_id'):
                 raise ValueError('Existing recovery candidate lacks a successful checkpoint')
-            source_dir = BASE / 'recovery/source' / name
+            # Fresh imports must be compared with a contemporaneous source
+            # snapshot: upstream titles/states may have changed since Oct 8.
+            # Retain the original export and version the newer one separately.
+            fresh = None
+            if name in ('storytold/cadcraft', 'storytold/deckcraft', 'storytold/gridcraft'):
+                if not entry.get('source_directory'):
+                    entry['source_directory'] = str(BASE / 'recovery/source-refresh' / str(time.time_ns()) / name)
+                    save(STATE, state)
+                source_dir = snapshot_directory(name)
+                print('Saving current source metadata:', name, flush=True)
+                fresh = snapshot(name, token, source_dir, reviews=True)
+            else:
+                source_dir = snapshot_directory(name)
             if candidate is None:
-                source = get('https://api.github.com/repos/' + name, token)
+                source = (fresh['repository'] if fresh is not None else
+                          get('https://api.github.com/repos/' + name, token))
                 entry['phase'] = 'importing'
                 save(STATE, state)
                 candidate = api(config, 'repos/migrate', {
