@@ -1,0 +1,7 @@
+[Unit]
+Description=Include verified Storytold archives in recurring Git updates
+
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=/usr/bin/python3 -u /home/vertis/dev/archivum/scripts/enable_storytold_updates.py

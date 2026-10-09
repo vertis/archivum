@@ -19,6 +19,40 @@ class Response(io.BytesIO):
 
 
 class ReleaseRecoveryTests(unittest.TestCase):
+    def test_missing_pull_still_produces_a_complete_gap_report(self):
+        pull = {'number': 6, 'title': 'Converted issue', 'body': '', 'state': 'open'}
+        source = {'issues': [], 'pulls': [pull], 'comments': [], 'review_comments': [],
+                  'labels': [], 'milestones': [], 'releases': [], 'reviews': {'6': [
+                      {'body': 'Review', 'submitted_at': '2026-10-08T12:00:00Z'}]}}
+
+        def pages(url, token):
+            if '/reviews' in url:
+                raise AssertionError('Must not request reviews for a missing PR')
+            return [pull] if '/issues?state=all&type=issues' in url else []
+
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(audit, 'get', return_value={'id': 7, 'private': True, 'mirror': False}), \
+                patch.object(audit, 'pages', side_effect=pages), \
+                patch.object(audit, 'git', return_value=''), \
+                patch.object(audit.subprocess, 'check_output', return_value=''):
+            result = audit.verify('storytold/example', 'storytold/example', source,
+                                  {'url': 'http://gitea', 'token': 'test'}, Path(directory), True)
+        self.assertFalse(result['verified'])
+        self.assertEqual(result['missing_pull_requests'], [6])
+        self.assertEqual(result['missing_reviews'], 1)
+
+    def test_additional_recovery_is_bound_to_inventory_and_original_identity(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(imports, 'BASE', Path(directory)):
+            root = Path(directory)
+            (root / 'recovery').mkdir()
+            (root / 'archive-report.json').write_text(json.dumps({'selected': ['storytold/example']}))
+            plan = root / 'recovery/additional-recovery.json'
+            plan.write_text(json.dumps({'repositories': {'storytold/example': {'destination_id': 42}}}))
+            self.assertEqual(imports.recovery_targets()['storytold/example'], 42)
+            plan.write_text(json.dumps({'repositories': {'another/example': {'destination_id': 42}}}))
+            with self.assertRaises(ValueError):
+                imports.recovery_targets()
+
     def test_fresh_import_uses_its_versioned_source_without_replacing_original(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

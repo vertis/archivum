@@ -1,0 +1,60 @@
+--- a/modules/migration/retry_downloader.go
++++ b/modules/migration/retry_downloader.go
+@@ -162,6 +162,20 @@
+ 	return comments, isEnd, err
+ }
+ 
++// GetAllComments returns repository-wide comments with retry.
++func (d *RetryDownloader) GetAllComments(page, perPage int) ([]*Comment, bool, error) {
++	var (
++		comments []*Comment
++		isEnd    bool
++		err      error
++	)
++	err = d.retry(func() error {
++		comments, isEnd, err = d.Downloader.GetAllComments(page, perPage)
++		return err
++	})
++	return comments, isEnd, err
++}
++
+ // GetPullRequests returns a repository's pull requests with retry
+ func (d *RetryDownloader) GetPullRequests(page, perPage int) ([]*PullRequest, bool, error) {
+ 	var (
+--- /dev/null
++++ b/modules/migration/archivum_retry_test.go
+@@ -0,0 +1,34 @@
++// SPDX-License-Identifier: MIT
++
++package migration
++
++import (
++	"context"
++	"errors"
++	"testing"
++)
++
++type interruptedComments struct {
++	NullDownloader
++	calls int
++}
++
++func (d *interruptedComments) GetAllComments(page, perPage int) ([]*Comment, bool, error) {
++	d.calls++
++	if page != 7 || perPage != 50 {
++		return nil, false, errors.New("pagination changed")
++	}
++	if d.calls == 1 {
++		return nil, false, errors.New("temporary rate-limit failure")
++	}
++	return []*Comment{{Content: "preserved comment"}}, true, nil
++}
++
++func TestArchivumRetryRepositoryComments(t *testing.T) {
++	source := &interruptedComments{}
++	retrying := NewRetryDownloader(context.Background(), source, 3, 0)
++	comments, end, err := retrying.GetAllComments(7, 50)
++	if err != nil || !end || len(comments) != 1 || comments[0].Content != "preserved comment" || source.calls != 2 {
++		t.Fatalf("repository comment retry failed: count=%d end=%v err=%v attempts=%d", len(comments), end, err, source.calls)
++	}
++}

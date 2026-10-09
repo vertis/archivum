@@ -298,11 +298,39 @@ the earlier partial copy is retained. Metadata is checked against the saved
 source snapshot, while Git refs are refreshed against current upstream refs.
 The final organization audit also refreshes Git refs that advanced during the
 recovery, preserving displaced tips before checking again.
+Its first full pass also found ten older imports missing 276 pull requests
+present in the saved export. Their identities and missing numbers are recorded
+in `recovery/additional-recovery.json`. The recovery worker accepts additional
+targets only from the original inventory, with fixed destination IDs, and
+retains each original before publishing its independently verified replacement.
+The first full audit is retained as `verification-before-additional-recovery.json`.
 Fresh Cadcraft, Deckcraft and Gridcraft imports use versioned source metadata
 under `recovery/source-refresh/`, selected by their import checkpoints. The
 original `recovery/source/` exports remain intact. This lets the audit compare
 a fresh import with current upstream titles/states while preserving the older
 metadata too.
+
+The final audit's success triggers `archivum-storytold-enable-updates.service`.
+Its guarded `enable_storytold_updates.py` checks the full verification report,
+backs up the private configuration, adds Storytold to the organizations, and
+removes its temporary deferral. Other settings and credentials are preserved.
+`recovery/recurring-updates-enabled.json` records completion. The running saved
+inventory continues normally; Storytold enters the next newly discovered full
+inventory. Its recurring coverage is Git and LFS, while the dated metadata
+exports remain separate.
+
+The 2026-10-10 Gitea revision also fixes a missing retry wrapper around
+repository-wide comment downloads (`GetAllComments`). The prior retry wrapper
+covered other metadata calls but let this one bypass retries, causing the
+Artcraft rate-limit failure. `scripts/gitea-1.21.4-comment-retry.patch` adds the
+wrapper and its regression test on top of the original recovery patch.
+The running binary is `1.21.4+archivum-recovery2`, SHA-256
+`f6d77ed8882a5fc56600609c3eb4605bde000531c1a92e7465985489019b00d5`.
+The persistent image is `archivum/gitea:1.21.4-recovery2-20261010`; the private
+Compose override points to it. `/data/archivum-recovery/gitea.before-comment-retry`
+retains the earlier working binary. Migration-package tests passed before the
+replacement was installed, and the live API version and binary hash were checked
+after restart. The regular mirror resumed its existing saved inventory.
 
 The updater saves changed old Git tips under `refs/archivum/<attempt>/<origin>/`
 before replacing canonical refs. A retained branch such as `fix` can conflict

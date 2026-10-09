@@ -99,6 +99,8 @@ def verify(name, destination, source, config, directory, check_reviews):
     pulls = pages(api + '/pulls?state=all', config['token'])
     comments = pages(api + '/issues/comments', config['token'])
     combined = {r['number']: r for r in issues + pulls}
+    existing_pulls = {pr['number'] for pr in pulls}
+    missing_pulls = sorted(pr['number'] for pr in source['pulls'] if pr['number'] not in existing_pulls)
     missing_issues = []
     source_items = {row['number']: row for row in source['issues'] + source['pulls']}
     for row in source_items.values():
@@ -108,8 +110,9 @@ def verify(name, destination, source, config, directory, check_reviews):
             missing_issues.append(row['number'])
     result.update(issues=len(issues), pull_requests=len(pulls), comments=len(comments),
                   missing_or_changed_issues=missing_issues,
+                  missing_pull_requests=missing_pulls,
                   missing_comments=difference(source['comments'], comments))
-    if missing_issues or result['missing_comments']:
+    if missing_issues or missing_pulls or result['missing_comments']:
         result['gaps'].append('issues_or_comments')
     for key in ['labels', 'milestones']:
         existing = pages(api + '/' + key + ('?state=all' if key == 'milestones' else ''), config['token'])
@@ -150,6 +153,10 @@ def verify(name, destination, source, config, directory, check_reviews):
         print('Checking pull-request reviews:', destination, flush=True)
         def review(pr):
             n = pr['number']
+            if n not in existing_pulls:
+                # A missing PR is already an issue gap. Keep auditing the rest
+                # instead of losing the entire report to its reviews HTTP 404.
+                return str(n), [], []
             rows = pages(f'{api}/pulls/{n}/reviews', config['token'])
             actual_comments = []
             for row in rows:

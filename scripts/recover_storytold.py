@@ -9,12 +9,29 @@ import urllib.error
 import urllib.request
 
 from recover_release_assets import BASE, get, save
+from selected_git import valid_name
 from verify_storytold import snapshot, snapshot_directory, verify
 
 STATE = BASE / 'recovery/import-recovery.json'
 ORIGINALS = {'storytold/storyteller-bevy': 587, 'storytold/artcraft': 564,
              'storytold/cadcraft': 553, 'storytold/deckcraft': 570, 'storytold/gridcraft': 575}
 SUFFIX = '-recovered-20261008'
+
+
+def recovery_targets():
+    targets = dict(ORIGINALS)
+    plan_file = BASE / 'recovery/additional-recovery.json'
+    if plan_file.exists():
+        selected = json.loads((BASE / 'archive-report.json').read_text())['selected']
+        for name, row in json.loads(plan_file.read_text())['repositories'].items():
+            valid_name(name)
+            identity = row['destination_id']
+            if name not in selected or not name.startswith('storytold/') or type(identity) is not int or identity <= 0:
+                raise ValueError('Invalid additional recovery target')
+            if name in targets and targets[name] != identity:
+                raise ValueError('Original recovery identity changed')
+            targets[name] = identity
+    return targets
 
 
 def api(config, endpoint, payload=None, method='GET', missing=False):
@@ -32,19 +49,20 @@ def api(config, endpoint, payload=None, method='GET', missing=False):
 
 
 def publish(config, name, expected_id):
+    original_id = recovery_targets()[name]
     old_name = name + '-partial-20261008'
     canonical = api(config, 'repos/' + name, missing=True)
     if canonical and canonical['id'] == expected_id:
         return
     if canonical:
-        if canonical['id'] != ORIGINALS[name]:
+        if canonical['id'] != original_id:
             raise ValueError('Canonical repository changed; refusing to rename it')
         if api(config, 'repos/' + old_name, missing=True):
             raise ValueError('Partial-copy name is already occupied')
         api(config, 'repos/' + name, {'name': old_name.split('/')[1]}, 'PATCH')
     else:
         original = api(config, 'repos/' + old_name, missing=True)
-        if not original or original['id'] != ORIGINALS[name]:
+        if not original or original['id'] != original_id:
             raise ValueError('Original partial copy is missing')
     candidate = api(config, 'repos/' + name + SUFFIX)
     if candidate['id'] != expected_id:
@@ -71,7 +89,7 @@ def main():
     state = json.loads(STATE.read_text()) if STATE.exists() else {'repositories': {}}
     state['finished'] = False
     save(STATE, state)
-    for name in ORIGINALS:
+    for name in recovery_targets():
         entry = state['repositories'].setdefault(name, {})
         if entry.get('phase') == 'complete':
             canonical = api(config, 'repos/' + name)
@@ -111,10 +129,11 @@ def main():
             # snapshot: upstream titles/states may have changed since Oct 8.
             # Retain the original export and version the newer one separately.
             fresh = None
-            if name in ('storytold/cadcraft', 'storytold/deckcraft', 'storytold/gridcraft'):
+            if name not in ('storytold/artcraft', 'storytold/storyteller-bevy'):
                 if not entry.get('source_directory'):
                     entry['source_directory'] = str(BASE / 'recovery/source-refresh' / str(time.time_ns()) / name)
-                    save(STATE, state)
+                entry.update(phase='snapshotting_current_metadata', error=None)
+                save(STATE, state)
                 source_dir = snapshot_directory(name)
                 print('Saving current source metadata:', name, flush=True)
                 fresh = snapshot(name, token, source_dir, reviews=True)
@@ -170,6 +189,9 @@ def main():
     tail = json.loads((BASE / 'recovery-tail/archive-report.json').read_text())
     for name, row in tail['repositories'].items():
         actual = api(config, 'repos/' + name)
+        current = main_report['repositories'].get(name, {})
+        if current.get('status') == 'complete' and current.get('destination_id') == actual['id']:
+            continue
         if row['status'] != 'complete' or row['destination_id'] != actual['id']:
             raise ValueError('Tail import checkpoint does not match the destination')
         main_report['repositories'][name] = row
