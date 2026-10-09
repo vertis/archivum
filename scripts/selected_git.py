@@ -82,6 +82,15 @@ def promote(path, incoming):
         git(path, 'update-ref', '--stdin', data='\n'.join(commands) + '\n')
 
 
+def push_specs(rows):
+    # Large repositories can have tens of thousands of PR refs. Namespace
+    # patterns avoid exceeding the OS argument limit without publishing scratch
+    # refs or using a pruning mirror push.
+    patterns = {ref if ref.count('/') == 1 else '/'.join(ref.split('/')[:2]) + '/*'
+                for ref in ordinary(rows)}
+    return ['+' + pattern + ':' + pattern for pattern in sorted(patterns)]
+
+
 def api(config, endpoint, payload=None, method='GET', missing=False):
     request = urllib.request.Request(config['url'].rstrip('/') + '/api/v1/' + endpoint,
         headers={'Authorization': 'token ' + config['token'], 'Content-Type': 'application/json'},
@@ -161,8 +170,7 @@ def sync_git(name, source, config, directory, repo, token, stamp):
         'lfs', 'push', '--all', target, env=gt_env)
     current = ordinary(refs(directory))
     if current:
-        specs = [f'+{ref}:{ref}' for ref in current]
-        git(directory, 'push', '--atomic', target, *specs, env=gt_env)
+        git(directory, 'push', '--atomic', target, *push_specs(current), env=gt_env)
     if branch and 'refs/heads/' + branch in incoming:
         api(config, 'repos/' + repo['full_name'], {'default_branch': branch}, 'PATCH')
     disk = DATA / 'git/repositories' / (repo['full_name'].lower() + '.git')

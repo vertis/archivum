@@ -19,6 +19,13 @@ class SelectedSyncTests(unittest.TestCase):
         self.assertNotIn('secret', env['GIT_CONFIG_KEY_0'])
         self.assertEqual(env['GIT_TERMINAL_PROMPT'], '0')
 
+    def test_large_ref_inventory_keeps_push_arguments_bounded(self):
+        refs = {f'refs/pull/{i}/head': 'oid' for i in range(100000)}
+        refs.update({'refs/heads/main': 'oid', 'refs/archivum-incoming/heads/main': 'oid',
+                     'refs/archivum-destination/heads/main': 'oid', 'refs/archivum/old/main': 'oid'})
+        self.assertEqual(archive.push_specs(refs),
+                         ['+refs/heads/*:refs/heads/*', '+refs/pull/*:refs/pull/*'])
+
     def test_force_push_and_deleted_branch_preserve_previous_objects(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

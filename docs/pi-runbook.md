@@ -310,5 +310,8 @@ result has passed the checks; an active service alone is not completion.
 The initial live checks verified `GSA/back-soon` and the starred repository
 `bradbase/Perfomance_testing_Python_Excel_calculators`. Local regression tests
 exercise an upstream force-push and deletion, verify retained destination tips,
-and rerun the update to check safe repetition. Run them with
+rerun the update to check safe repetition, and check bounded push arguments for
+100,000 refs. A temporary private Gitea repository also passed a real LFS upload
+and destination SHA-256 check; that test repository was removed afterward.
+Run the 19 local tests with
 `python3 -m unittest discover -s scripts -p 'test_*.py'`.
