@@ -53,11 +53,37 @@ def discover(config, token):
     return selected, {n: sorted(v) for n, v in reasons.items()}, errors
 
 
+def resume_state(root, identity):
+    report_file, inventory_file = root / 'sync-report.json', root / 'inventory.json'
+    if not report_file.exists() or not inventory_file.exists():
+        return None
+    report = json.loads(report_file.read_text())
+    if report.get('finished') or report.get('phase') != 'updating':
+        return None
+    inventory = json.loads(inventory_file.read_text())
+    if (inventory['github_user'].lower() != identity.lower() or
+            set(report['selected']) != set(inventory['repositories'])):
+        raise ValueError('Unfinished run does not match its saved inventory and GitHub identity')
+    for entry in report['repositories'].values():
+        if entry.get('status') == 'running':
+            entry['status'] = 'interrupted'
+    report.pop('stopped_early', None)
+    return report, inventory
+
+
+def pending_names(selected, reasons, report):
+    states = report.get('repositories', {})
+    return sorted((n for n in selected if states.get(n, {}).get('status') != 'verified'),
+                  key=lambda n: (states.get(n, {}).get('status') not in ('failed', 'running', 'interrupted'),
+                                 'starred' not in reasons[n], n))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', type=Path, required=True)
     parser.add_argument('--repository', action='append', help='Limit an explicitly requested check')
     parser.add_argument('--inventory-only', action='store_true')
+    parser.add_argument('--resume', action='store_true', help='Continue an unfinished inventory')
     args = parser.parse_args()
     os.umask(0o077)
     config = tomllib.loads(args.config.read_text())
@@ -73,7 +99,6 @@ def main():
         report_path = root / report_name
         starting = {'started_at': stamp, 'finished': False, 'phase': 'discovering',
                     'selected': [], 'repositories': {}}
-        save(report_path, starting)
         try:
             token = github_token()
             identity = get('https://api.github.com/user', token)['login']
@@ -81,10 +106,21 @@ def main():
                 raise ValueError('GitHub identity does not match the configured star owner')
         except Exception as error:
             starting.update(phase='failed', error=str(error))
-            save(report_path, starting)
+            # A temporary authentication outage must not erase resumable work.
+            save(root / 'resume-error.json' if args.resume else report_path, starting)
             save(run_dir / 'report.json', starting)
             raise
-        if args.repository:
+        resumed = resume_state(root, identity) if args.resume and not (args.repository or args.inventory_only) else None
+        if resumed:
+            starting, inventory = resumed
+            stamp = starting['started_at']
+            run_dir = root / 'runs' / stamp
+            run_dir.mkdir(parents=True, exist_ok=True)
+            selected = inventory['repositories']
+            reasons = inventory['selection_reasons']
+            discovery_errors = inventory['errors']
+            print('Resuming saved inventory:', stamp, flush=True)
+        elif args.repository:
             rows = [get('https://api.github.com/repos/' + valid_name(n), token) for n in args.repository]
             selected = {r['full_name'].lower(): r for r in rows}
             reasons = {n: ['explicit-check'] for n in selected}
@@ -103,7 +139,7 @@ def main():
             save(report_path, starting)
             save(run_dir / 'report.json', starting)
             return
-        report = {'started_at': stamp, 'finished': False, 'phase': 'updating', 'selected': list(selected),
+        report = starting if resumed else {'started_at': stamp, 'finished': False, 'phase': 'updating', 'selected': list(selected),
                   'discovery_errors': discovery_errors, 'repositories': {},
                   'coverage': 'Git refs/history and Git LFS; not GitHub issues, reviews or releases'}
         previous_path = root / 'last-success.json'
@@ -117,7 +153,7 @@ def main():
         write()
         # Stars are usually the user's most active selection. Continue through
         # individual errors so a removed repository cannot block the whole set.
-        names = sorted(selected, key=lambda n: ('starred' not in reasons[n], n))
+        names = pending_names(selected, reasons, report)
         for index, key in enumerate(names, 1):
             source = selected[key]
             name = source['full_name']
@@ -136,8 +172,9 @@ def main():
                     entry['destination_id'] = repo['id']
                     report['repositories'][key] = entry
                     write()
+                    attempt_stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
                     proof = sync_git(name, source, config['gitea'],
-                                     root / 'repos' / (key + '.git'), repo, token, stamp)
+                                     root / 'repos' / (key + '.git'), repo, token, attempt_stamp)
                     entry.update(proof, status='verified', verified_at_unix=int(time.time()))
                     previous[key] = entry.copy()
                     save(previous_path, previous)

@@ -4,8 +4,12 @@ import json
 from pathlib import Path
 import subprocess
 import time
+import tomllib
 
 from recover_release_assets import BASE, save
+from selected_git import api, sync_git
+from sync_selected import github_token
+from verify_storytold import snapshot, verify
 
 SCRIPTS = Path(__file__).resolve().parent
 STATE = BASE / 'recovery/final-status.json'
@@ -44,11 +48,31 @@ def main():
         subprocess.run(['/usr/bin/python3', '-u', str(SCRIPTS / 'recover_storytold.py')], check=True)
         state['phase'] = 'auditing_all_repositories'
         save(STATE, state)
-        subprocess.run(['/usr/bin/python3', '-u', str(SCRIPTS / 'verify_storytold.py'), '--reviews'], check=True)
-        report = json.loads((BASE / 'recovery/verification-report.json').read_text())
+        report_path = BASE / 'recovery/verification-report.json'
+        save(report_path, {'finished': False, 'repositories': {}})
+        subprocess.run(['/usr/bin/python3', '-u', str(SCRIPTS / 'verify_storytold.py'), '--reviews'], check=False)
+        report = json.loads(report_path.read_text())
         expected = json.loads((BASE / 'archive-report.json').read_text())['selected']
         if not report.get('finished') or set(report['repositories']) != set(expected):
             raise RuntimeError('Final verification did not cover the full repository inventory')
+        # GitHub may advance while the lengthy metadata/release audit runs.
+        # Retain displaced tips and refresh only repositories with Git gaps.
+        config = tomllib.loads(Path('/home/vertis/.config/archivum/storytold.toml').read_text())['gitea']
+        token = github_token()
+        for name, result in list(report['repositories'].items()):
+            if 'git_refs' not in result.get('gaps', []):
+                continue
+            print('Refreshing advanced Git refs:', name, flush=True)
+            source_dir = BASE / 'recovery/source' / name
+            source = snapshot(name, token, source_dir, reviews=True)
+            repo = api(config, 'repos/' + name)
+            if repo['id'] != result['destination_id']:
+                raise ValueError('Audited repository identity changed')
+            sync_git(name, source['repository'], config,
+                     BASE / 'recovery/git-cache' / (name.split('/')[1] + '.git'), repo,
+                     token, 'final-audit-' + str(time.time_ns()))
+            report['repositories'][name] = verify(name, name, source, config, source_dir, True)
+            save(report_path, report)
         if not all(row.get('verified') for row in report['repositories'].values()):
             raise RuntimeError('Final verification found preservation gaps')
         state.update(phase='complete', complete=True, repositories=len(expected),

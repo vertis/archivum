@@ -56,6 +56,7 @@ def snapshot(name, token, directory, reviews=False):
 
 
 def verify(name, destination, source, config, directory, check_reviews):
+    print('Checking Git and LFS:', destination, flush=True)
     api = config['url'] + '/api/v1/repos/' + destination
     target = get(api, config['token'])
     if not target['private'] or target['mirror']:
@@ -83,6 +84,7 @@ def verify(name, destination, source, config, directory, check_reviews):
     result.update(lfs_objects=len(lfs_oids), missing_lfs=lfs_missing)
     if lfs_missing:
         result['gaps'].append('lfs')
+    print('Checking issues and comments:', destination, flush=True)
     issues = pages(api + '/issues?state=all&type=issues', config['token'])
     pulls = pages(api + '/pulls?state=all', config['token'])
     comments = pages(api + '/issues/comments', config['token'])
@@ -106,6 +108,7 @@ def verify(name, destination, source, config, directory, check_reviews):
         result['missing_' + key] = missing_names
         if missing_names:
             result['gaps'].append(key)
+    print('Hashing release assets:', destination, flush=True)
     releases = pages(api + '/releases', config['token'])
     by_tag = {r['tag_name']: r for r in releases}
     missing_releases = [r['tag_name'] for r in source['releases'] if r['tag_name'] not in by_tag]
@@ -134,6 +137,7 @@ def verify(name, destination, source, config, directory, check_reviews):
     if missing_releases or missing_assets:
         result['gaps'].append('release_assets')
     if check_reviews:
+        print('Checking pull-request reviews:', destination, flush=True)
         def review(pr):
             n = pr['number']
             rows = pages(f'{api}/pulls/{n}/reviews', config['token'])

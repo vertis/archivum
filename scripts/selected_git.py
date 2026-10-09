@@ -67,13 +67,43 @@ def ordinary(rows):
 def checkpoint(path, previous, incoming, stamp, origin):
     """Keep every displaced tip reachable before updating a destination ref."""
     commands = []
+    conflicts = conflicting_refs(previous, incoming)
     for ref, oid in ordinary(previous).items():
-        if ref in incoming and incoming[ref] != oid:
+        if ref in conflicts or (ref in incoming and incoming[ref] != oid):
             archived = f'{HISTORY}{stamp}/{origin}/{ref.removeprefix("refs/")}'
             commands.append(f'create {archived} {oid}')
     if commands:
         git(path, 'update-ref', '--stdin', data='\n'.join(commands) + '\n')
     return len(commands)
+
+
+def conflicting_refs(previous, incoming):
+    """Find old names that block an incoming parent or child ref name."""
+    def parents(ref):
+        parts = ref.split('/')
+        return {'/'.join(parts[:i]) for i in range(2, len(parts))}
+    incoming_names = set(incoming)
+    incoming_parents = set().union(*(parents(ref) for ref in incoming_names)) if incoming_names else set()
+    return {ref for ref in previous
+            if ref in incoming_parents or parents(ref).intersection(incoming_names)}
+
+
+def retained_refs(before, existing, incoming):
+    result = dict(incoming)
+    for rows in (existing, before):
+        conflicts = conflicting_refs(rows, result)
+        result.update({ref: oid for ref, oid in rows.items()
+                       if ref not in result and ref not in conflicts})
+    return result
+
+
+def push_changed(path, target, rows, existing, env, batch_size=250):
+    changed = [(ref, oid) for ref, oid in rows.items() if existing.get(ref) != oid]
+    for offset in range(0, len(changed), batch_size):
+        batch = changed[offset:offset + batch_size]
+        print(f'Pushing refs {offset + 1}-{offset + len(batch)}/{len(changed)}', flush=True)
+        git(path, 'push', '--atomic', target,
+            *('+' + oid + ':' + ref for ref, oid in batch), env=env)
 
 
 def promote(path, incoming):
@@ -153,12 +183,22 @@ def sync_git(name, source, config, directory, repo, token, stamp):
         '^' + INCOMING + '*', '^' + DESTINATION + '*', env=gh_env)
     incoming = {'refs/' + ref.removeprefix(INCOMING): oid
                 for ref, oid in refs(directory).items() if ref.startswith(INCOMING)}
-    saved = checkpoint(directory, before, incoming, stamp, 'cache')
-    saved += checkpoint(directory, existing, incoming, stamp, 'gitea')
-    # Deleted upstream refs remain available under their original names too.
-    promote(directory, {**before, **existing, **incoming})
+    current = retained_refs(before, existing, incoming)
+    saved = checkpoint(directory, before, current, stamp, 'cache')
+    saved += checkpoint(directory, existing, current, stamp, 'gitea')
+    disk = DATA / 'git/repositories' / (repo['full_name'].lower() + '.git')
     if any(r.startswith(HISTORY) for r in refs(directory)):
-        git(directory, 'push', '--atomic', target, HISTORY + '*:' + HISTORY + '*', env=gt_env)
+        history = {r: oid for r, oid in refs(directory).items() if r.startswith(HISTORY)}
+        push_changed(directory, target, history, refs(disk), gt_env)
+        actual = refs(disk)
+        if any(actual.get(ref) != oid for ref, oid in history.items()):
+            raise ValueError('History must be preserved before replacing conflicting refs')
+    # Git cannot delete a parent ref and create its child in one transaction.
+    conflicts = conflicting_refs(before, current)
+    if conflicts:
+        git(directory, 'update-ref', '--stdin',
+            data=''.join(f'delete {ref} {before[ref]}\n' for ref in sorted(conflicts)))
+    promote(directory, current)
     git(directory, 'fsck', '--full')
     branch = source.get('default_branch')
     if branch and 'refs/heads/' + branch in incoming:
@@ -166,14 +206,21 @@ def sync_git(name, source, config, directory, repo, token, stamp):
     # Explicit endpoints prevent a repository's .lfsconfig redirecting credentials.
     git(directory, '-c', 'lfs.url=' + upstream + '/info/lfs',
         'lfs', 'fetch', '--all', upstream, env=gh_env)
-    git(directory, '-c', 'lfs.url=' + target + '/info/lfs',
-        'lfs', 'push', '--all', target, env=gt_env)
-    current = ordinary(refs(directory))
-    if current:
-        git(directory, 'push', '--atomic', target, *push_specs(current), env=gt_env)
+    # LFS push --all only walks heads/tags, whereas fetch --all includes PR refs.
+    oids = {line.split()[0] for line in git(directory, 'lfs', 'ls-files', '--all', '--long').splitlines()}
+    if any(not re.fullmatch('[0-9a-f]{64}', oid) for oid in oids):
+        raise ValueError('Invalid LFS object ID')
+    if oids:
+        git(directory, '-c', 'lfs.url=' + target + '/info/lfs',
+            'lfs', 'push', '--object-id', target, '--stdin',
+            data='\n'.join(sorted(oids)) + '\n', env=gt_env)
+    conflicts = conflicting_refs(existing, current)
+    for ref in sorted(conflicts):
+        git(directory, 'push', '--atomic', '--force-with-lease=' + ref + ':' + existing[ref],
+            target, ':' + ref, env=gt_env)
+    push_changed(directory, target, current, existing, gt_env)
     if branch and 'refs/heads/' + branch in incoming:
         api(config, 'repos/' + repo['full_name'], {'default_branch': branch}, 'PATCH')
-    disk = DATA / 'git/repositories' / (repo['full_name'].lower() + '.git')
     actual = refs(disk)
     if any(actual.get(ref) != oid for ref, oid in current.items()):
         raise ValueError('Destination ref comparison failed')
@@ -181,7 +228,6 @@ def sync_git(name, source, config, directory, repo, token, stamp):
         if ref.startswith(HISTORY) and actual.get(ref) != oid:
             raise ValueError('Preserved history ref is missing from Gitea')
     git(disk, 'fsck', '--full')
-    oids = {line.split()[0] for line in git(directory, 'lfs', 'ls-files', '--all', '--long').splitlines()}
     for oid in oids:
         file = DATA / 'git/lfs' / oid[:2] / oid[2:4] / oid[4:]
         if not file.is_file():

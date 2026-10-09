@@ -265,7 +265,11 @@ The active private configuration is
 `/home/vertis/.config/archivum/selected.toml` (0600). Its non-secret template is
 `config.selected.toml.example`. Discovery on 2026-10-09 found 415 stars, 1,208
 18F repositories, 632 NASA repositories, 1,018 GSA repositories and 197 GSA-TTS
-repositories, before deduplication. Discovery runs again on every invocation.
+repositories, before deduplication. Discovery runs again for each new full run.
+The service uses `--resume` to continue an unfinished saved inventory, skipping
+verified repositories and retrying failures first. New stars are discovered
+after that inventory finishes. A temporary authentication failure does not
+erase the saved progress.
 
 `archivum-selected.timer` is enabled across reboots. It starts
 `archivum-selected.service` daily at 03:15 Europe/Berlin, with up to ten minutes
@@ -276,17 +280,37 @@ the completed service returns failure if any repository or discovery failed.
 
 This job preserves **Git refs/history and Git LFS bytes**. It does not refresh
 issues, reviews, releases, wikis, or external submodule repositories. Storytold
-is explicitly deferred to its separate metadata recovery workflow: all 732
-release files are verified and storyteller-bevy is recovered, but the Artcraft
-candidate import returned HTTP 422 and the final whole-organization audit is
-still incomplete. Do not treat the regular Git job as completion of that work.
+has a separate metadata recovery workflow. Its authoritative completion record
+is `storytold/recovery/final-status.json`; an active regular Git job is not
+evidence that metadata recovery has finished.
 
-The updater saves changed old Git tips under `refs/archivum/<run>/<origin>/`
-before replacing canonical refs. Removed upstream refs remain available, and
+The Artcraft HTTP 422 was traced to a GitHub reaction request hitting the API
+rate limit. The retained candidate (repository 3486) had all saved issues, pull
+requests and reviews but lacked the final 20 ordinary comments. The bounded
+`repair_artcraft_comments.py` repair restores those comments with original
+authors, creation/edit timestamps and reactions. It defaults to a real SQL
+transaction followed by rollback; `--apply` first takes a PostgreSQL backup.
+Repeated application checks the existing comments and makes no duplicate rows.
+The source comment snapshot's SHA-256 and repair receipts are retained in the
+recovery directory. `publish_artcraft_repair.py` independently verifies the
+whole snapshot before marking it ready and replacing the canonical name;
+the earlier partial copy is retained. Metadata is checked against the saved
+source snapshot, while Git refs are refreshed against current upstream refs.
+The final organization audit also refreshes Git refs that advanced during the
+recovery, preserving displaced tips before checking again.
+
+The updater saves changed old Git tips under `refs/archivum/<attempt>/<origin>/`
+before replacing canonical refs. A retained branch such as `fix` can conflict
+with an upstream replacement such as `fix/auth`. In that case the old tip is
+pushed and verified under its preservation ref before its conflicting branch
+alias is removed. Changed refs are pushed in atomic batches of at most 250.
+Removed upstream refs remain available, and
 neither unstarred nor deleted upstream repositories cause local deletions.
 Fetch pruning is confined to two temporary cache namespaces, which are never
 pushed. Each successful result includes local and Gitea fsck, ref comparisons,
-and SHA-256 checks of Gitea's LFS objects. Credentials are supplied through
+and SHA-256 checks of Gitea's LFS objects. LFS uploads explicitly enumerate all
+object IDs, including those reachable only through pull-request refs (which
+`git lfs push --all` omits). Credentials are supplied through
 scoped Git environment configuration, not clone URLs or command arguments.
 
 The service runs as root for independent reads of the Docker volume; it uses
@@ -311,7 +335,9 @@ The initial live checks verified `GSA/back-soon` and the starred repository
 `bradbase/Perfomance_testing_Python_Excel_calculators`. Local regression tests
 exercise an upstream force-push and deletion, verify retained destination tips,
 rerun the update to check safe repetition, and check bounded push arguments for
-100,000 refs. A temporary private Gitea repository also passed a real LFS upload
+100,000 refs. They also cover parent/child branch-name collisions in both
+directions, explicit LFS object uploads, and resuming interrupted inventories.
+A temporary private Gitea repository also passed a real LFS upload
 and destination SHA-256 check; that test repository was removed afterward.
 Run the 19 local tests with
 `python3 -m unittest discover -s scripts -p 'test_*.py'`.
