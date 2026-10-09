@@ -1,0 +1,11 @@
+[Unit]
+Description=Refresh selected archives daily
+
+[Timer]
+OnCalendar=*-*-* 03:15:00 Europe/Berlin
+Persistent=true
+RandomizedDelaySec=10m
+Unit=archivum-selected.service
+
+[Install]
+WantedBy=timers.target

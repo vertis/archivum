@@ -252,3 +252,63 @@ Do not recreate it from the unpatched image during recovery.
 Generated links now use `http://100.108.235.125:8086/`. The `archivum` password
 was reset and authenticated successfully. Its new value is stored only in the
 Mac user's private `~/.config/archivum/gitea-login.txt`, not in this repository.
+
+## Recurring selected archives
+
+Restored on 2026-10-09 from the Mac configuration at
+`/Users/vertis/Documents/dev/4rch1v1st/archivum/config.toml`. That configuration
+selected 18F, NASA, GSA and GSA-TTS. GitHub stars were enabled at the owner's
+request; the authenticated star owner is verified as `vertis` before each run.
+The original configuration and original mirror-elmo files remain intact.
+
+The active private configuration is
+`/home/vertis/.config/archivum/selected.toml` (0600). Its non-secret template is
+`config.selected.toml.example`. Discovery on 2026-10-09 found 415 stars, 1,208
+18F repositories, 632 NASA repositories, 1,018 GSA repositories and 197 GSA-TTS
+repositories, before deduplication. Discovery runs again on every invocation.
+
+`archivum-selected.timer` is enabled across reboots. It starts
+`archivum-selected.service` daily at 03:15 Europe/Berlin, with up to ten minutes
+of random delay. The first full run was explicitly started on 2026-10-09.
+Systemd and a file lock prevent overlapping runs. A missed timer run is caught
+up after boot. Per-repository failures do not stop the rest of the selection;
+the completed service returns failure if any repository or discovery failed.
+
+This job preserves **Git refs/history and Git LFS bytes**. It does not refresh
+issues, reviews, releases, wikis, or external submodule repositories. Storytold
+is explicitly deferred to its separate metadata recovery workflow: all 732
+release files are verified and storyteller-bevy is recovered, but the Artcraft
+candidate import returned HTTP 422 and the final whole-organization audit is
+still incomplete. Do not treat the regular Git job as completion of that work.
+
+The updater saves changed old Git tips under `refs/archivum/<run>/<origin>/`
+before replacing canonical refs. Removed upstream refs remain available, and
+neither unstarred nor deleted upstream repositories cause local deletions.
+Fetch pruning is confined to two temporary cache namespaces, which are never
+pushed. Each successful result includes local and Gitea fsck, ref comparisons,
+and SHA-256 checks of Gitea's LFS objects. Credentials are supplied through
+scoped Git environment configuration, not clone URLs or command arguments.
+
+The service runs as root for independent reads of the Docker volume; it uses
+the existing `vertis` GitHub authentication. It works sequentially, with low
+CPU/I/O priority, and checks for at least 100 GiB free before every repository.
+That reserve check is between repositories, not a hard quota on one transfer.
+
+Status, inventories, local Git caches, and past run reports live under
+`/home/vertis/.local/share/archivum/selected/`. `sync-report.json` describes the
+current full run; `last-success.json` retains each repository's last successful
+verification. `runs/<timestamp>/` retains inventories and reports. A `verified`
+result has passed the checks; an active service alone is not completion.
+
+```sh
+./scripts/pi.sh 'systemctl list-timers archivum-selected.timer --no-pager'
+./scripts/pi.sh 'sudo journalctl -u archivum-selected.service -n 30 --no-pager'
+./scripts/pi.sh 'sudo cat /home/vertis/.local/share/archivum/selected/sync-report.json'
+./scripts/pi.sh 'sudo systemctl start --no-block archivum-selected.service'
+```
+
+The initial live checks verified `GSA/back-soon` and the starred repository
+`bradbase/Perfomance_testing_Python_Excel_calculators`. Local regression tests
+exercise an upstream force-push and deletion, verify retained destination tips,
+and rerun the update to check safe repetition. Run them with
+`python3 -m unittest discover -s scripts -p 'test_*.py'`.

@@ -1,0 +1,18 @@
+# Recurring Git + Git LFS updates on the recovered Pi.
+users = []
+organizations = ["18F", "nasa", "GSA", "GSA-TTS"]
+repositories = []
+include_starred = true
+output_dir = "/home/vertis/.local/share/archivum/selected"
+
+[sync]
+github_user = "vertis"
+min_free_gib = 100
+# Managed separately by the complete metadata/release recovery workflow.
+defer_owners = ["storytold"]
+
+[gitea]
+url = "http://localhost:8086"
+username = "archivum"
+token = "replace-with-private-gitea-token"
+password = ""

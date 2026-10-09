@@ -137,6 +137,16 @@ Archivum supports several commands for mirroring and downloading repositories. E
 
 ### Mirror Repositories
 
+For recurring preservation updates on the recovered Pi, use the job described
+in [the Pi runbook](docs/pi-runbook.md#recurring-selected-archives). Its private
+`selected.toml` includes the saved organization selection and GitHub stars.
+`scripts/sync_selected.py` refreshes Git and LFS, retains displaced Git tips,
+verifies the destination, and records each result. It requires Python 3.11+,
+Git LFS, GitHub CLI authentication, and local access to the Pi's Gitea volume.
+It does not refresh GitHub issue/review/release metadata; the `archive` workflow
+above handles that separate scope. The legacy `mirror` command below uses exact
+mirror pushes and can remove destination refs, so it is not the scheduled job.
+
 To mirror repositories based on the configuration file:
 
 ```bash
