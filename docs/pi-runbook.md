@@ -17,7 +17,8 @@ build machine. No Gitea server was started on the Mac.
 ## Existing data
 
 The Pi runs Raspberry Pi OS / Debian 12 on ARM64 with an approximately 2 TB NVMe
-drive. Gitea 1.21.4 and PostgreSQL 14 run in Docker as `gitea` and `archivum-db-1`.
+drive. Gitea 28.1.0 with the Archivum patches and PostgreSQL 14 run in Docker as
+`gitea` and `archivum-db-1`. The recovered Gitea version was 1.21.4.
 The Gitea volume is `archivum_gitea`; PostgreSQL uses `archivum_postgres`.
 There were 535 existing repositories visible to the recovered admin token.
 
@@ -178,9 +179,10 @@ scp -o HostKeyAlias=archivist.local target/pi/archivum vertis@100.108.235.125:~/
 Source configuration examples contain no credentials. Keep real configuration
 and GitHub tokens out of Git, image layers, command arguments, and logs.
 
-Gitea has not been upgraded as part of recovery. Before a future upgrade, back up
-both the database and `/data` volume together and verify that they restore. Do
-not apply the repository's old Compose file to this existing installation.
+Gitea was subsequently upgraded on 2026-10-13; see the
+[upgrade record](gitea-upgrade-2026-10-13.md). Before another upgrade, back up both
+the database and `/data` volume together and verify that they restore. Do not
+apply the repository's old Compose file to this existing installation.
 
 ## Import recovery on 2026-10-08
 
@@ -324,10 +326,10 @@ repository-wide comment downloads (`GetAllComments`). The prior retry wrapper
 covered other metadata calls but let this one bypass retries, causing the
 Artcraft rate-limit failure. `scripts/gitea-1.21.4-comment-retry.patch` adds the
 wrapper and its regression test on top of the original recovery patch.
-The running binary is `1.21.4+archivum-recovery2`, SHA-256
+The binary deployed on 2026-10-10 was `1.21.4+archivum-recovery2`, SHA-256
 `f6d77ed8882a5fc56600609c3eb4605bde000531c1a92e7465985489019b00d5`.
-The persistent image is `archivum/gitea:1.21.4-recovery2-20261010`; the private
-Compose override points to it. `/data/archivum-recovery/gitea.before-comment-retry`
+Its retained image is `archivum/gitea:1.21.4-recovery2-20261010`; the private
+Compose override now points to the 28.1.0 build. `/data/archivum-recovery/gitea.before-comment-retry`
 retains the earlier working binary. Migration-package tests passed before the
 replacement was installed, and the live API version and binary hash were checked
 after restart. The regular mirror resumed its existing saved inventory.
@@ -374,3 +376,26 @@ A temporary private Gitea repository also passed a real LFS upload
 and destination SHA-256 check; that test repository was removed afterward.
 Run the 19 local tests with
 `python3 -m unittest discover -s scripts -p 'test_*.py'`.
+
+## Gitea upgrade and cached upstream view — 2026-10-13
+
+The live version is `28.1.0+archivum-recovery3.upstream4`. The administrator's
+home now opens the [combined upstream archive](http://100.108.235.125:8086/upstream):
+organizations, repositories, upstream stars, cached activity and changes since
+the original mirror-elmo snapshots. The existing Gitea feed remains at
+`/?local=1`, and Explore includes local repositories outside the configured
+source catalog.
+
+The hourly `archivum-upstream.timer` refreshes metadata and star state separately
+from the daily Git/LFS mirror. Images are captured by the Pi on first viewing
+and retained locally without expiry or remote fallback. The browser reads
+cached data and images from Gitea. Preserve `/data/gitea/archivum/` and the
+collector state in backups; see [upstream-view.md](upstream-view.md) for scope,
+paths and operations.
+
+The upgrade preserved all 3,595 repositories and the checked metadata counts
+and Git refs. Both recurring jobs resumed. The paired database and volume
+rollback backup, restore evidence, build hashes and live verification are
+documented in [gitea-upgrade-2026-10-13.md](gitea-upgrade-2026-10-13.md). Existing
+per-repository Git/LFS failures and incomplete Storytold metadata recovery
+remain visible in their own reports; upgrading does not mark those complete.
