@@ -379,12 +379,12 @@ Run the 19 local tests with
 
 ## Gitea upgrade and cached upstream view — 2026-10-13
 
-The live version is `28.1.0+archivum-recovery3.upstream4`. The administrator's
+The live version is `28.1.0+archivum-recovery3.upstream5`. The administrator's
 home now opens the [combined upstream archive](http://100.108.235.125:8086/upstream):
-organizations, repositories, upstream stars, cached activity and changes since
-the original mirror-elmo snapshots. The existing Gitea feed remains at
-`/?local=1`, and Explore includes local repositories outside the configured
-source catalog.
+all local repositories, organizations, upstream stars, cached activity and
+changes since saved archive baselines. The existing Gitea feed remains at
+`/?local=1`. The catalog includes every Gitea repository, even when outside the
+configured source selection; untracked sources are labelled explicitly.
 
 The hourly `archivum-upstream.timer` refreshes metadata and star state separately
 from the daily Git/LFS mirror. Images are captured by the Pi on first viewing

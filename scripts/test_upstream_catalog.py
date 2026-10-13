@@ -7,9 +7,44 @@ import unittest
 from unittest.mock import Mock, patch
 
 from upstream_catalog import GitHub, event_row, original_sources, repository_row
+from local_catalog import include_local_repositories, saved_baseline, source_url
 
 
 class UpstreamCatalogTests(unittest.TestCase):
+    def test_full_archive_keeps_untracked_and_secondary_copies(self):
+        tracked = [{'provider': 'GitHub', 'name': 'upstream/project', 'local_id': 1}]
+        local = {name: {'id': ident, 'full_name': name, 'original_url': origin}
+                 for ident, name, origin in [(1, 'upstream/project', ''),
+                     (2, 'personal/private', ''), (3, 'recovery/partial', 'https://github.com/upstream/project.git')]}
+        baselines = {}
+        with tempfile.TemporaryDirectory() as directory, patch('local_catalog.head', return_value={'oid': 'a' * 40}):
+            rows = include_local_repositories(tracked, local, 'http://archive.local:8086', Path(directory), baselines)
+        self.assertEqual({r['local_id'] for r in rows}, {1, 2, 3})
+        self.assertEqual(len(rows), 3)
+        personal = next(r for r in rows if r['local_id'] == 2)
+        self.assertEqual(personal['provider'], 'Local')
+        self.assertEqual(personal['origin_url'], '')
+        self.assertEqual(personal['status'], 'local')
+        self.assertEqual(personal['head_oid'], '')
+        self.assertNotIn('stars', personal)
+        partial = next(r for r in rows if r['local_id'] == 3)
+        self.assertEqual(partial['origin_url'], 'https://github.com/upstream/project')
+        self.assertEqual(saved_baseline(baselines, 2, {'oid': 'b' * 40})['oid'], 'a' * 40)
+        self.assertEqual(len(tracked), 1)
+        with tempfile.TemporaryDirectory() as directory, patch('local_catalog.head', return_value={}):
+            repeated = include_local_repositories(rows, local, 'http://archive.local:8086', Path(directory), baselines)
+            self.assertEqual(len(repeated), 3)
+            removed = include_local_repositories(rows, {}, 'http://archive.local:8086', Path(directory), baselines)
+        self.assertEqual(len(removed), 1)
+        self.assertEqual(removed[0]['local_id'], 0)
+        self.assertEqual(removed[0]['status'], 'pending')
+
+    def test_recorded_source_does_not_expose_credentials_or_local_paths(self):
+        for raw in ['https://secret@github.com/org/repo', 'https://github.com/org/repo?token=secret',
+                    'file:///private/repo', '/srv/repos/local', 'javascript:alert(1)']:
+            self.assertEqual(source_url(raw), '')
+        self.assertEqual(source_url('git@gitlab.com:group/project.git'), 'https://gitlab.com/group/project')
+
     def test_retries_a_truncated_provider_response(self):
         github = GitHub('test-token')
         github.opener = Mock()

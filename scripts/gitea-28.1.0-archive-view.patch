@@ -1,0 +1,443 @@
+From 5b4cca64b097e53e7b47a5587e8f624a0b5bc1d5 Mon Sep 17 00:00:00 2001
+From: Luke Chadwick <luke@vertis.io>
+Date: Tue, 13 Oct 2026 11:25:36 +0200
+Subject: [PATCH] fix: show untracked local archives and neutral comparison
+ labels
+
+Assisted-by: Codex:GPT-6
+---
+ docs/archivum.md                   | 10 +++++++---
+ routers/web/upstream.go            |  2 +-
+ services/archivum/catalog.go       | 11 +++++++++++
+ services/archivum/catalog_test.go  | 27 +++++++++++++++++++++++++++
+ services/archivum/links.go         | 12 +++++++++++-
+ services/archivum/view.go          |  9 ++++++++-
+ templates/archivum/repository.tmpl | 19 ++++++++++---------
+ templates/archivum/upstream.tmpl   | 29 +++++++++++++----------------
+ templates/base/head_navbar.tmpl    |  2 +-
+ templates/repo/header.tmpl         |  5 +++--
+ tests/integration/archivum_test.go | 15 ++++++++++++++-
+ 11 files changed, 106 insertions(+), 35 deletions(-)
+
+diff --git a/docs/archivum.md b/docs/archivum.md
+index b7f032f..ac02421 100644
+--- a/docs/archivum.md
++++ b/docs/archivum.md
+@@ -1,7 +1,7 @@
+ # Personal upstream archive
+ 
+-This fork adds an administrator-only `/upstream` view across organizations,
+-repositories, source stars and activity. Gitea still stores the actual Git
++This fork adds an administrator-only `/upstream` archive view across all local
++repositories, tracked sources, source stars and activity. Gitea still stores the actual Git
+ repositories and imported issues. An independent Archivum collector writes a
+ versioned JSON catalog atomically; page requests never call a source API.
+ 
+@@ -29,7 +29,11 @@ Activity opens locally stored text. Markdown in activity is deliberately shown
+ as text, so embedded images and scripts cannot load remote resources. Links
+ labelled **View original** are the explicit route to the upstream website.
+ Default-branch matches are distinct from completed Git/LFS backup verification.
+-The mirror-elmo comparison uses the immutable original snapshot's HEAD.
++Changes since archived compare source HEADs with each repository's retained
++archive baseline. Import source names are provenance in repository details.
++Local repositories without a tracked source remain searchable and are labelled
++accordingly, without fabricated upstream stars or activity. Their `local_only`
++rows retain local commit details and an optional validated `origin_url`.
+ 
+ ## Persistent image cache
+ 
+diff --git a/routers/web/upstream.go b/routers/web/upstream.go
+index 1567d5d..7304f87 100644
+--- a/routers/web/upstream.go
++++ b/routers/web/upstream.go
+@@ -26,7 +26,7 @@ func upstreamCatalog(ctx *context.Context) *archivum.Catalog {
+ 		ctx.NotFound(nil)
+ 		return nil
+ 	}
+-	ctx.Data["Title"] = "Upstream"
++	ctx.Data["Title"] = "Archive"
+ 	ctx.Data["PageIsUpstream"] = true
+ 	ctx.Resp.Header().Set("Cache-Control", "private, no-store")
+ 	catalog, err := archivum.LoadCatalog(setting.Archivum.DataFile)
+diff --git a/services/archivum/catalog.go b/services/archivum/catalog.go
+index faaf0b5..765269c 100644
+--- a/services/archivum/catalog.go
++++ b/services/archivum/catalog.go
+@@ -23,6 +23,8 @@ type Repository struct {
+ 	Name                 string   `json:"name"`
+ 	Owner                string   `json:"owner"`
+ 	URL                  string   `json:"url"`
++	OriginURL            string   `json:"origin_url"`
++	LocalOnly            bool     `json:"local_only"`
+ 	Description          string   `json:"description"`
+ 	Language             string   `json:"language"`
+ 	Stars                int      `json:"stars"`
+@@ -46,6 +48,7 @@ type Repository struct {
+ 	VerifiedAt           string   `json:"verified_at"`
+ 	BaselineOID          string   `json:"baseline_oid"`
+ 	BaselineAt           string   `json:"baseline_at"`
++	BaselineSource       string   `json:"baseline_source"`
+ 	ChangedSinceBaseline bool     `json:"changed_since_baseline"`
+ 	Topics               []string `json:"topics"`
+ }
+@@ -123,6 +126,12 @@ func ReadCatalog(path string) (*Catalog, error) {
+ 		if !validName(repo.Name) || (repo.LocalName != "" && !validName(repo.LocalName)) || !validURL(repo.URL, repo.Host) {
+ 			return nil, errors.New("invalid upstream repository identity")
+ 		}
++		if repo.OriginURL != "" {
++			origin, err := url.Parse(repo.OriginURL)
++			if err != nil || !validURL(repo.OriginURL, origin.Hostname()) {
++				return nil, errors.New("invalid recorded source URL")
++			}
++		}
+ 		for _, oid := range []string{repo.HeadOID, repo.LocalOID, repo.BaselineOID} {
+ 			if oid != "" && !oidPattern.MatchString(oid) {
+ 				return nil, errors.New("invalid upstream commit ID")
+@@ -153,6 +162,8 @@ func (e Event) CreatedTime() time.Time { return parseTime(e.CreatedAt) }
+ 
+ func (r Repository) StatusText() string {
+ 	switch r.Status {
++	case "local":
++		return "Upstream not tracked"
+ 	case "current":
+ 		return "Default branch matches"
+ 	case "behind":
+diff --git a/services/archivum/catalog_test.go b/services/archivum/catalog_test.go
+index 12410be..9a7ea22 100644
+--- a/services/archivum/catalog_test.go
++++ b/services/archivum/catalog_test.go
+@@ -37,6 +37,33 @@ func TestCatalogRejectsUnsafeLinks(t *testing.T) {
+ 	write()
+ 	_, err = ReadCatalog(path)
+ 	require.Error(t, err)
++	catalog.Repositories[0].LocalName = "Local/repo"
++	catalog.Repositories[0].LocalOnly = true
++	catalog.Repositories[0].OriginURL = "javascript:alert(1)"
++	write()
++	_, err = ReadCatalog(path)
++	require.Error(t, err)
++	catalog.Repositories[0].OriginURL = "https://gitlab.com/group/project"
++	write()
++	_, err = ReadCatalog(path)
++	require.NoError(t, err)
++}
++
++func TestViewIncludesUntrackedLocalRepositories(t *testing.T) {
++	catalog := &Catalog{Repositories: []Repository{
++		{Provider: "GitHub", Name: "Org/source", Owner: "Org", LocalName: "Org/source", LocalID: 1},
++		{Provider: "Local", Name: "Personal/private", Owner: "Personal", LocalName: "Personal/private", LocalID: 2, LocalOnly: true, Status: "local", LocalOID: "abc"},
++		{Provider: "GitHub", Name: "Org/pending", Owner: "Org"},
++	}}
++	view := BuildView(catalog, url.Values{"view": {"local"}}, "/upstream")
++	require.Equal(t, 2, view.Total)
++	require.Equal(t, 2, view.LocalCount)
++	require.Len(t, view.Owners, 2)
++	view = BuildView(catalog, url.Values{"owner": {"Personal"}}, "/upstream")
++	require.Equal(t, 1, view.Total)
++	require.Equal(t, "Upstream not tracked", view.Repositories[0].StatusText())
++	require.Equal(t, "/Personal/private/commit/abc", view.Repositories[0].LocalCommitLink())
++	require.Empty(t, view.Repositories[0].LocalCompareLink())
+ }
+ 
+ func TestViewUsesSourceStarsAndScopesActivity(t *testing.T) {
+diff --git a/services/archivum/links.go b/services/archivum/links.go
+index 7551551..f7982c1 100644
+--- a/services/archivum/links.go
++++ b/services/archivum/links.go
+@@ -25,14 +25,24 @@ func (e Event) CachedLink() string {
+ }
+ 
+ func (r Repository) LocalCommitLink() string {
++	if r.LocalOnly && r.LocalName != "" && r.LocalOID != "" {
++		return r.Link() + "/commit/" + r.LocalOID
++	}
+ 	if r.LocalName != "" && r.HeadOID != "" && r.HeadOID == r.LocalOID {
+ 		return r.Link() + "/commit/" + r.HeadOID
+ 	}
+ 	return ""
+ }
+ 
++func (r Repository) CommitOID() string {
++	if r.LocalOnly {
++		return r.LocalOID
++	}
++	return r.HeadOID
++}
++
+ func (r Repository) LocalCompareLink() string {
+-	if r.LocalCommitLink() != "" && r.BaselineOID != "" {
++	if !r.LocalOnly && r.LocalCommitLink() != "" && r.BaselineOID != "" {
+ 		return r.Link() + "/compare/" + r.BaselineOID + "..." + r.HeadOID
+ 	}
+ 	return ""
+diff --git a/services/archivum/view.go b/services/archivum/view.go
+index 0a37cad..025308d 100644
+--- a/services/archivum/view.go
++++ b/services/archivum/view.go
+@@ -38,6 +38,7 @@ type View struct {
+ 	Previous      string
+ 	Next          string
+ 	AllURL        string
++	LocalURL      string
+ 	StarsURL      string
+ 	ChangedURL    string
+ 	ActivityURL   string
+@@ -63,10 +64,12 @@ func BuildView(catalog *Catalog, query url.Values, baseURL string) *View {
+ 		return baseURL + "?" + copyQuery.Encode()
+ 	}
+ 	v.AllURL = link(map[string]string{"view": "repos", "starred": "", "status": ""})
++	v.LocalURL = link(map[string]string{"view": "local", "starred": "", "status": ""})
+ 	v.StarsURL = link(map[string]string{"view": "stars", "starred": "1", "status": ""})
+ 	v.ChangedURL = link(map[string]string{"view": "changed", "starred": "", "status": ""})
+ 	v.ActivityURL = link(map[string]string{"view": "activity", "status": ""})
+ 	owners := map[string]*Owner{}
++	localNames := map[string]bool{}
+ 	matching := map[string]bool{}
+ 	for _, repo := range catalog.Repositories {
+ 		key := strings.ToLower(repo.Owner)
+@@ -78,7 +81,7 @@ func BuildView(catalog *Catalog, query url.Values, baseURL string) *View {
+ 			v.StarCount++
+ 		}
+ 		if repo.LocalName != "" {
+-			v.LocalCount++
++			localNames[strings.ToLower(repo.LocalName)] = true
+ 		}
+ 		if repo.ChangedSinceBaseline {
+ 			v.ChangedCount++
+@@ -102,12 +105,16 @@ func BuildView(catalog *Catalog, query url.Values, baseURL string) *View {
+ 		if v.Tab == "changed" && !repo.ChangedSinceBaseline {
+ 			continue
+ 		}
++		if v.Tab == "local" && repo.LocalName == "" {
++			continue
++		}
+ 		if !strings.Contains(strings.ToLower(repo.Name+" "+repo.Description+" "+repo.Language), strings.ToLower(v.Query)) {
+ 			continue
+ 		}
+ 		v.Repositories = append(v.Repositories, repo)
+ 		matching[repo.Provider+":"+strings.ToLower(repo.Name)] = true
+ 	}
++	v.LocalCount = len(localNames)
+ 	for _, owner := range owners {
+ 		v.Owners = append(v.Owners, *owner)
+ 	}
+diff --git a/templates/archivum/repository.tmpl b/templates/archivum/repository.tmpl
+index 9540724..4a3d987 100644
+--- a/templates/archivum/repository.tmpl
++++ b/templates/archivum/repository.tmpl
+@@ -2,11 +2,11 @@
+ {{$repo := .CachedRepository}}
+ <div role="main" class="page-content explore">
+ 	<div class="ui container">
+-		<p><a href="{{AppSubUrl}}/upstream">← Your upstream archive</a></p>
++		<p><a href="{{AppSubUrl}}/upstream">← Your archive</a></p>
+ 		<h1>{{$repo.Name}}</h1>
+ 		<p>{{$repo.Description}}</p>
+ 		<div class="flex-text-block tw-flex-wrap tw-gap-4">
+-			<span>{{svg "octicon-star"}} {{$repo.Stars}} {{$repo.Provider}} stars</span>
++			{{if not $repo.LocalOnly}}<span>{{svg "octicon-star"}} {{$repo.Stars}} {{$repo.Provider}} stars</span>{{end}}
+ 			{{if $repo.Starred}}<span>{{svg "octicon-star-fill"}} Starred by {{.Catalog.Account}}</span>{{end}}
+ 			{{if $repo.Language}}<span>{{$repo.Language}}</span>{{end}}
+ 			<span class="ui basic label">{{$repo.StatusText}}</span>
+@@ -15,25 +15,26 @@
+ 		<div class="flex-text-block tw-flex-wrap tw-gap-4 tw-my-4">
+ 			{{if $repo.LocalName}}<a class="ui primary button" href="{{$repo.Link}}">Open local repository</a>{{end}}
+ 			<a href="{{AppSubUrl}}/upstream?view=activity&amp;repository={{$repo.Name}}">Cached activity</a>
+-			<a href="{{$repo.URL}}" rel="noreferrer">View original on {{$repo.Provider}} ↗</a>
++			{{if not $repo.LocalOnly}}<a href="{{$repo.URL}}" rel="noreferrer">View original on {{$repo.Provider}} ↗</a>{{else if $repo.OriginURL}}<a href="{{$repo.OriginURL}}" rel="noreferrer">Recorded source ↗</a>{{end}}
+ 		</div>
+ 		{{if $repo.Topics}}<p>{{range $topic := $repo.Topics}}<span class="ui basic label">{{$topic}}</span>{{end}}</p>{{end}}
+ 		<section class="ui segment" id="latest-commit">
+-			<h2>Latest observed default-branch commit</h2>
+-			{{if $repo.HeadOID}}
++			<h2>{{if $repo.LocalOnly}}Latest local default-branch commit{{else}}Latest observed default-branch commit{{end}}</h2>
++			{{if $repo.CommitOID}}
+ 				<p><strong>{{$repo.CommitTitle}}</strong></p>
+ 				<p>{{$repo.CommitAuthor}} · {{$repo.CommittedAt}} · {{$repo.DefaultBranch}}</p>
+-				<p><code class="tw-break-all">{{$repo.HeadOID}}</code></p>
++				<p><code class="tw-break-all">{{$repo.CommitOID}}</code></p>
+ 				{{if $repo.CommitBody}}<pre class="tw-whitespace-pre-wrap tw-break-words">{{$repo.CommitBody}}</pre>{{end}}
+ 				{{if $repo.LocalCommitLink}}<a href="{{$repo.LocalCommitLink}}">Open local commit and diff</a>{{else}}<p class="text light">The commit summary is cached. This commit’s files and diff have not yet been confirmed in the local repository.</p>{{end}}
+ 			{{else}}<p>No default-branch commit was available at the last check.</p>{{end}}
+ 		</section>
+ 		{{if $repo.BaselineOID}}
+ 			<section class="ui segment">
+-				<h2>Original mirror-elmo snapshot</h2>
++				<h2>Archive baseline</h2>
++				{{if $repo.BaselineSource}}<p class="text light">Source: {{$repo.BaselineSource}}</p>{{end}}
+ 				<p><code class="tw-break-all">{{$repo.BaselineOID}}</code> · {{$repo.BaselineAt}}</p>
+-				{{if $repo.ChangedSinceBaseline}}<p>The source default branch has changed since this snapshot.</p>{{else}}<p>No default-branch change has been observed since this snapshot.</p>{{end}}
+-				{{if $repo.LocalCompareLink}}<a href="{{$repo.LocalCompareLink}}">Compare locally with mirror-elmo</a>{{end}}
++				{{if $repo.LocalOnly}}<p>No upstream comparison is available for this repository.</p>{{else if $repo.ChangedSinceBaseline}}<p>The source default branch has changed since this snapshot.</p>{{else}}<p>No default-branch change has been observed since this snapshot.</p>{{end}}
++				{{if $repo.LocalCompareLink}}<a href="{{$repo.LocalCompareLink}}">Compare locally with archive baseline</a>{{end}}
+ 			</section>
+ 		{{end}}
+ 		<p class="text light">Descriptions, star counts, commit messages and activity are cached. Embedded remote media is not loaded. Git objects, LFS, issues and release files have separate archive coverage.</p>
+diff --git a/templates/archivum/upstream.tmpl b/templates/archivum/upstream.tmpl
+index 3bf9c08..b3c1d65 100644
+--- a/templates/archivum/upstream.tmpl
++++ b/templates/archivum/upstream.tmpl
+@@ -5,8 +5,8 @@
+ 		<div class="flex-divided-list items-with-main">
+ 			<div class="item tw-flex-wrap">
+ 				<div class="item-main">
+-					<h1 class="tw-mb-2">Your upstream archive</h1>
+-					<p class="text light">Organizations, repositories and stars from your source accounts.</p>
++					<h1 class="tw-mb-2">Your archive</h1>
++					<p class="text light">All your local repositories, with cached stars and activity from tracked sources.</p>
+ 				</div>
+ 				<div class="item-trailing">
+ 					<span class="text light">Refreshed {{DateUtils.TimeSince $view.Catalog.GeneratedTime}}</span>
+@@ -24,21 +24,16 @@
+ 			</details>
+ 		{{end}}
+ 		<div class="archivum-stats tw-my-4">
+-			<div class="ui card"><div class="content"><div class="header">{{len $view.Catalog.Repositories}}</div><div class="description">Tracked repositories</div></div></div>
++			<div class="ui card"><div class="content"><div class="header">{{len $view.Catalog.Repositories}}</div><div class="description">Repositories</div></div></div>
+ 			<div class="ui card"><div class="content"><a class="header" href="{{$view.StarsURL}}">{{$view.StarCount}}</a><div class="description">Your upstream stars</div></div></div>
+-			<div class="ui card"><div class="content"><div class="header">{{$view.LocalCount}}</div><div class="description">Local copies</div></div></div>
++			<div class="ui card"><div class="content"><a class="header" href="{{$view.LocalURL}}">{{$view.LocalCount}}</a><div class="description">Local repositories</div></div></div>
+ 			<div class="ui card"><div class="content"><div class="header">{{$view.BehindCount}}</div><div class="description">Default branches changed</div></div></div>
+-			<div class="ui card"><div class="content"><a class="header" href="{{$view.ChangedURL}}">{{$view.ChangedCount}}</a><div class="description">Changed since mirror-elmo</div></div></div>
+-		</div>
+-		<div class="ui secondary menu tw-flex-wrap">
+-			{{range $owner := $view.Organizations}}
+-				<a class="item{{if eq $view.Owner $owner.Name}} active{{end}}" href="{{$owner.URL}}"><strong>{{$owner.Name}}</strong><span class="ui label">{{$owner.Count}}</span></a>
+-			{{end}}
++			<div class="ui card"><div class="content"><a class="header" href="{{$view.ChangedURL}}">{{$view.ChangedCount}}</a><div class="description">Changed since archived</div></div></div>
+ 		</div>
+ 		<div class="ui secondary pointing menu tw-flex-wrap">
+-			<a class="item{{if or (eq $view.Tab "") (eq $view.Tab "repos")}} active{{end}}" href="{{$view.AllURL}}">Repositories</a>
++			<a class="item{{if or (eq $view.Tab "") (eq $view.Tab "repos") (eq $view.Tab "local")}} active{{end}}" href="{{$view.AllURL}}">Repositories</a>
+ 			<a class="item{{if eq $view.Tab "stars"}} active{{end}}" href="{{$view.StarsURL}}">Your stars</a>
+-			<a class="item{{if eq $view.Tab "changed"}} active{{end}}" href="{{$view.ChangedURL}}">Since mirror-elmo</a>
++			<a class="item{{if eq $view.Tab "changed"}} active{{end}}" href="{{$view.ChangedURL}}">Changes since archived</a>
+ 			<a class="item{{if eq $view.Tab "activity"}} active{{end}}" href="{{$view.ActivityURL}}">Upstream activity</a>
+ 		</div>
+ 		<form class="ui form tw-my-4" method="get" action="{{AppSubUrl}}/upstream">
+@@ -53,6 +48,7 @@
+ 					<option value="current"{{if eq $view.Status "current"}} selected{{end}}>Default branch matches</option>
+ 					<option value="pending"{{if eq $view.Status "pending"}} selected{{end}}>Awaiting archive</option>
+ 					<option value="unavailable"{{if eq $view.Status "unavailable"}} selected{{end}}>Source unavailable</option>
++					<option value="local"{{if eq $view.Status "local"}} selected{{end}}>Upstream not tracked</option>
+ 					<option value="unchecked"{{if eq $view.Status "unchecked"}} selected{{end}}>Not compared</option>
+ 				</select></div>
+ 				<div class="field"><label for="upstream-sort">Sort</label><select id="upstream-sort" name="sort"><option value="recent">Latest upstream push</option><option value="stars"{{if eq $view.Sort "stars"}} selected{{end}}>Upstream stars</option><option value="name"{{if eq $view.Sort "name"}} selected{{end}}>Repository name</option></select></div>
+@@ -63,6 +59,7 @@
+ 				<a href="{{AppSubUrl}}/upstream">Clear filters</a>
+ 			</div>
+ 		</form>
++		{{if eq $view.Tab "local"}}<p>Showing local repositories. <a href="{{$view.AllURL}}">Include sources awaiting archive</a></p>{{end}}
+ 		<p class="text light">{{$view.Total}} results · Page {{$view.Page}} of {{$view.Pages}}</p>
+ 		{{if eq $view.Tab "activity"}}
+ 			<p class="text light">Recent provider events and observed default-branch commits, using their original timestamps. Older events may fall outside the provider’s feed history.</p>
+@@ -76,7 +73,7 @@
+ 				{{else}}<div class="ui segment">No upstream activity matches these filters.</div>{{end}}
+ 			</div>
+ 		{{else}}
+-			{{if eq $view.Tab "changed"}}<p class="text light">Current default-branch commits differ from the original mirror-elmo HEAD. The February 2025 source snapshots remain preserved.</p>{{end}}
++			{{if eq $view.Tab "changed"}}<p class="text light">Source default-branch commits differ from each repository’s saved archive baseline. Repositories without a baseline or an observed source commit are not compared.</p>{{end}}
+ 			<div class="flex-divided-list items-with-main">
+ 				{{range $repo := $view.Repositories}}
+ 					<article class="item">
+@@ -84,13 +81,13 @@
+ 						<div class="item-main">
+ 							<div class="item-title"><a href="{{$repo.Link}}">{{$repo.Name}}</a>{{if $repo.Starred}}<span title="Starred by your source account">{{svg "octicon-star-fill"}}</span>{{end}}{{if $repo.Archived}}<span class="ui basic label">Archived upstream</span>{{end}}{{if $repo.Fork}}<span class="ui basic label">Fork</span>{{end}}</div>
+ 							{{if $repo.Description}}<div class="item-body">{{$repo.Description}}</div>{{end}}
+-							<div class="item-body text light">{{$repo.Provider}} · {{svg "octicon-star"}} {{$repo.Stars}}{{if $repo.Language}} · {{$repo.Language}}{{end}}{{if $repo.PushedAt}} · Upstream push {{DateUtils.TimeSince $repo.PushedTime}}{{end}}</div>
++							<div class="item-body text light">{{if $repo.LocalOnly}}Local archive{{else}}{{$repo.Provider}} · {{svg "octicon-star"}} {{$repo.Stars}}{{end}}{{if $repo.Language}} · {{$repo.Language}}{{end}}{{if $repo.PushedAt}} · Upstream push {{DateUtils.TimeSince $repo.PushedTime}}{{end}}</div>
+ 							{{if $repo.CommitTitle}}<div class="item-body">{{svg "octicon-git-commit"}} <a href="{{$repo.CachedLink}}#latest-commit">{{$repo.CommitTitle}}</a></div>{{end}}
+ 							<div class="item-body">
+ 								<span class="ui basic label">{{$repo.StatusText}}</span>
+-								<a href="{{$repo.CachedLink}}">Cached source details</a>
++								<a href="{{$repo.CachedLink}}">Cached details</a>
+ 								{{if $repo.VerifiedAt}}<span class="text light">Git/LFS verified {{DateUtils.TimeSince $repo.VerifiedTime}}</span>{{else}}<span class="text light">No completed recurring verification</span>{{end}}
+-								{{if and $repo.ChangedSinceBaseline $repo.LocalCompareLink}}<a href="{{$repo.LocalCompareLink}}">Compare with mirror-elmo</a>{{end}}
++								{{if and $repo.ChangedSinceBaseline $repo.LocalCompareLink}}<a href="{{$repo.LocalCompareLink}}">Compare with archive baseline</a>{{end}}
+ 							</div>
+ 						</div>
+ 					</article>
+diff --git a/templates/base/head_navbar.tmpl b/templates/base/head_navbar.tmpl
+index 6cfa3e9..e4908b6 100644
+--- a/templates/base/head_navbar.tmpl
++++ b/templates/base/head_navbar.tmpl
+@@ -16,7 +16,7 @@
+ 			{{/* No links */}}
+ 		{{else if .IsSigned}}
+ 			{{if and ArchivumEnabled .SignedUser.IsAdmin}}
+-				<a class="item{{if .PageIsUpstream}} active{{end}}" href="{{AppSubUrl}}/upstream">Upstream</a>
++				<a class="item{{if .PageIsUpstream}} active{{end}}" href="{{AppSubUrl}}/upstream">Archive</a>
+ 			{{end}}
+ 			{{if not ctx.Consts.RepoUnitTypeIssues.UnitGlobalDisabled}}
+ 				<a class="item{{if .PageIsIssues}} active{{end}}" href="{{AppSubUrl}}/issues">{{ctx.Locale.Tr "issues"}}</a>
+diff --git a/templates/repo/header.tmpl b/templates/repo/header.tmpl
+index 99ef101..7930c25 100644
+--- a/templates/repo/header.tmpl
++++ b/templates/repo/header.tmpl
+@@ -68,7 +68,7 @@
+ 					</a>
+ 					{{end}}
+ 					{{template "repo/header/watch" $}}
+-					{{if $.UpstreamRepo}}
++					{{if and $.UpstreamRepo (not $.UpstreamRepo.LocalOnly)}}
+ 						<a class="ui compact small basic button" href="{{$.UpstreamRepo.CachedLink}}">{{if $.UpstreamRepo.Starred}}{{svg "octicon-star-fill"}}{{else}}{{svg "octicon-star"}}{{end}} {{$.UpstreamRepo.Provider}} stars · {{$.UpstreamRepo.Stars}}</a>
+ 					{{else if not $.DisableStars}}
+ 					{{template "repo/header/star" $}}
+@@ -81,7 +81,7 @@
+ 		</div>
+ 
+ 		{{/* next line, secondary info */}}
+-		{{with $.UpstreamRepo}}
++		{{with $.UpstreamRepo}}{{if not .LocalOnly}}
+ 			<div class="secondary-info flex-text-block tw-flex-wrap">
+ 				<span>Upstream: <a href="{{.CachedLink}}">{{.Name}}</a></span>
+ 				<span>· {{.StatusText}}</span>
+@@ -90,6 +90,7 @@
+ 				<a href="{{AppSubUrl}}/upstream?view=activity&amp;repository={{.Name}}">Upstream activity</a>
+ 			</div>
+ 		{{end}}
++		{{end}}
+ 		{{if $.PullMirror}}
+ 			<div class="secondary-info">
+ 				{{ctx.Locale.Tr "repo.mirror_from"}}
+diff --git a/tests/integration/archivum_test.go b/tests/integration/archivum_test.go
+index f6819bf..0226101 100644
+--- a/tests/integration/archivum_test.go
++++ b/tests/integration/archivum_test.go
+@@ -33,6 +33,11 @@ func TestArchivumAccessAndRendering(t *testing.T) {
+ 			Provider: "GitHub", Host: "github.com", Name: "Org/repo", Owner: "Org",
+ 			URL: "https://github.com/Org/repo", Description: "<script>private upstream details</script>", Starred: true, Stars: 42,
+ 			LocalName: "user2/repo1", LocalID: 1,
++		}, {
++			Provider: "Local", Host: "archive.local", Name: "Personal/private", Owner: "Personal",
++			URL: "http://archive.local/Personal/private", LocalName: "Personal/private", LocalID: 999,
++			LocalOnly: true, Status: "local", LocalOID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
++			BaselineOID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", BaselineSource: "Local archive",
+ 		}},
+ 		Events: []archivum.Event{{
+ 			ID: "github:123", Provider: "GitHub", Name: "Org/repo", Title: "A cached issue",
+@@ -49,12 +54,20 @@ func TestArchivumAccessAndRendering(t *testing.T) {
+ 	require.NotContains(t, response.Body.String(), "private upstream details")
+ 	admin := loginUser(t, "user1")
+ 	response = admin.MakeRequest(t, NewRequest(t, "GET", "/upstream?view=stars"), http.StatusOK)
+-	require.Contains(t, response.Body.String(), "Your upstream archive")
++	require.Contains(t, response.Body.String(), "Your archive")
+ 	require.Contains(t, response.Body.String(), "Org/repo")
+ 	require.Contains(t, response.Body.String(), "&lt;script&gt;private upstream details&lt;/script&gt;")
+ 	require.Equal(t, "private, no-store", response.Header().Get("Cache-Control"))
+ 	require.Contains(t, response.Body.String(), `href="/user2/repo1"`)
+ 	require.NotContains(t, response.Body.String(), `href="https://github.com/Org/repo"`)
++	response = admin.MakeRequest(t, NewRequest(t, "GET", "/upstream?view=local"), http.StatusOK)
++	require.Contains(t, response.Body.String(), "Personal/private")
++	require.Contains(t, response.Body.String(), "Changes since archived")
++	require.NotContains(t, response.Body.String(), "mirror-elmo")
++	response = admin.MakeRequest(t, NewRequest(t, "GET", "/upstream/repository?provider=Local&name=Personal/private"), http.StatusOK)
++	require.Contains(t, response.Body.String(), "Latest local default-branch commit")
++	require.NotContains(t, response.Body.String(), "View original")
++	require.NotContains(t, response.Body.String(), "Local stars")
+ 	for _, route := range []string{"/upstream/repository?provider=GitHub&name=Org/repo", "/upstream/activity?id=github:123"} {
+ 		MakeRequest(t, NewRequest(t, "GET", route), http.StatusSeeOther)
+ 		user.MakeRequest(t, NewRequest(t, "GET", route), http.StatusForbidden)
+-- 
+2.53.0
+

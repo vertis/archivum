@@ -138,3 +138,7 @@ restoring that exact dump into the isolated database passed the count checks.
 Source/coverage, hourly refresh and image capture behavior are described in
 [upstream-view.md](upstream-view.md). Existing Git/LFS per-repository failures
 and Storytold recovery checkpoints remain separate from this upgrade.
+
+The later `upstream5` interface correction includes every local repository and
+uses neutral archive labels; its deployment record is in
+[upstream-view.md](upstream-view.md#full-archive-correction--2026-10-13).

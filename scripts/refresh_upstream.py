@@ -11,6 +11,7 @@ import time
 import tomllib
 
 from recover_release_assets import save
+from local_catalog import include_local_repositories, saved_baseline
 from selected_git import DATA, api, valid_name
 from sync_selected import github_token
 from upstream_catalog import GitHub, SourceUnavailable, event_row, head, original_sources, repository_row, utc_timestamp
@@ -33,16 +34,14 @@ def local_repositories(config):
 
 
 def collect(config, root, output):
+    previous, local, baseline_cache = refresh_local(config, root, output)
     github = GitHub(github_token())
     identity = github.request('/user')['login']
     if identity.lower() != config['sync']['github_user'].lower():
         raise ValueError('GitHub identity does not match configured star owner')
-    previous = read(output, {})
-    previous_rows = {row['name'].lower(): row for row in previous.get('repositories', [])}
+    previous_rows = {row['name'].lower(): row for row in previous.get('repositories', []) if row['provider'] == 'GitHub'}
     cached = read(root / 'source-cache.json', {})
-    baseline_cache = read(root / 'baseline-heads.json', {})
     original = original_sources(DATA / 'archivum-import/mirror-elmo')
-    local = local_repositories(config['gitea'])
     inventory = read(Path(config['output_dir']) / 'inventory.json', {}).get('repositories', {})
     success = read(Path(config['output_dir']) / 'last-success.json', {})
     rows, stars, errors = {}, {}, []
@@ -129,16 +128,20 @@ def collect(config, root, output):
             baseline_cache[old_key] = baseline
         actual = head(DATA / 'git/repositories' / (destination['full_name'].lower() + '.git'),
                       source.get('default_branch')) if destination else {}
+        if not baseline and destination:
+            baseline = saved_baseline(baseline_cache, destination['id'], actual)
         row = repository_row(source, stars.get(key, stars.get(old_key, '')), destination,
                              baseline, actual, tips.get(key), success.get(old_key, {}),
                              previous_rows.get(key) or previous_rows.get(old_key))
         row['owner_type'] = source.get('owner', {}).get('type', '')
+        row['baseline_source'] = 'mirror-elmo import' if origin else 'Local archive'
         if key in unavailable:
             row['status'] = 'unavailable'
         return row
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
         repositories = list(pool.map(assemble, sorted(rows)))
+    repositories = include_local_repositories(repositories, local, config['gitea']['url'], DATA, baseline_cache)
     save(root / 'baseline-heads.json', baseline_cache)
     events = read(root / 'activity-history.json', {})
     events.update((event['id'], event) for event in previous.get('events', []))
@@ -176,7 +179,7 @@ def collect(config, root, output):
         'organizations': sorted(organizations, key=str.lower), 'repositories': repositories,
         'events': sorted((e for e in events.values() if e['name'].lower() in rows),
                          key=lambda e: e['created_at'], reverse=True)[:3000],
-        'coverage': 'Upstream repository metadata, current default-branch commits, your stars, and recent provider events. Git/LFS verification is separate.'}
+        'coverage': 'All local repositories plus tracked upstream sources, current default-branch commits, your stars, and recent provider events. Untracked sources are labelled. Git/LFS verification is separate.'}
     save(output, result)
     output.chmod(0o640)
     if os.getuid() == 0:
@@ -187,10 +190,28 @@ def collect(config, root, output):
     print(json.dumps({'repositories': len(repositories), 'stars': len(stars), 'errors': len(errors)}), flush=True)
 
 
+def refresh_local(config, root, output):
+    previous = read(output, {'schema_version': 1, 'complete': False,
+                            'errors': ['Upstream data has not been collected yet.']})
+    local = local_repositories(config['gitea'])
+    baseline_cache = read(root / 'baseline-heads.json', {})
+    previous['repositories'] = include_local_repositories(previous.get('repositories', []), local,
+        config['gitea']['url'], DATA, baseline_cache)
+    previous['local_generated_at'] = utc_timestamp(time.time())
+    save(root / 'baseline-heads.json', baseline_cache)
+    save(output, previous)
+    output.chmod(0o640)
+    if os.getuid() == 0:
+        os.chown(output, 1000, 1000)
+    print(json.dumps({'local_repositories': len(local), 'catalog_repositories': len(previous['repositories'])}), flush=True)
+    return previous, local, baseline_cache
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', type=Path, required=True)
     parser.add_argument('--output', type=Path, default=DATA / 'gitea/archivum/upstream.json')
+    parser.add_argument('--local-only', action='store_true', help='Reconcile every local repository without contacting upstream providers')
     args = parser.parse_args()
     os.umask(0o077)
     root = STATE / 'upstream'
@@ -201,7 +222,8 @@ def main():
     with (root / 'refresh.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         try:
-            collect(tomllib.loads(args.config.read_text()), root, args.output)
+            refresh = refresh_local if args.local_only else collect
+            refresh(tomllib.loads(args.config.read_text()), root, args.output)
         except Exception as error:
             save(root / 'refresh-status.json', {'finished': False, 'attempted_at': utc_timestamp(time.time()),
                                               'error': str(error)})
