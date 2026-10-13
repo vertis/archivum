@@ -1,0 +1,1656 @@
+From a77453028929cbdacd119e8c308c2bfb84a4ff76 Mon Sep 17 00:00:00 2001
+From: Luke Chadwick <luke@vertis.io>
+Date: Tue, 13 Oct 2026 09:47:57 +0200
+Subject: [PATCH] enhance: add a cached personal upstream archive view
+
+Show source organizations, stars, activity and mirror-elmo comparisons across repositories. Keep browsing local, preserve image bytes, and retain administrative access controls.
+
+Assisted-by: Codex:GPT-6
+---
+ custom/conf/app.example.ini        |  10 ++
+ docs/archivum.md                   |  81 ++++++++++++++
+ modules/markup/camo.go             |   5 +-
+ modules/markup/camo_test.go        |   2 +
+ modules/markup/html.go             |   5 +
+ modules/markup/html_node.go        |   7 +-
+ modules/markup/html_test.go        |  16 +++
+ modules/setting/archivum.go        |  21 ++++
+ modules/setting/setting.go         |   1 +
+ modules/templates/helper.go        |   1 +
+ routers/web/home.go                |   4 +
+ routers/web/upstream.go            |  75 +++++++++++++
+ routers/web/upstream_media.go      |  40 +++++++
+ routers/web/web.go                 |   4 +
+ services/archivum/cache.go         |  60 ++++++++++
+ services/archivum/catalog.go       | 169 +++++++++++++++++++++++++++++
+ services/archivum/catalog_test.go  |  82 ++++++++++++++
+ services/archivum/links.go         |  39 +++++++
+ services/archivum/media.go         | 136 +++++++++++++++++++++++
+ services/archivum/media_test.go    |  73 +++++++++++++
+ services/archivum/view.go          | 160 +++++++++++++++++++++++++++
+ services/context/repo.go           |   4 +
+ templates/archivum/activity.tmpl   |  19 ++++
+ templates/archivum/repository.tmpl |  42 +++++++
+ templates/archivum/upstream.tmpl   | 107 ++++++++++++++++++
+ templates/base/head_navbar.tmpl    |   3 +
+ templates/repo/header.tmpl         |  13 ++-
+ tests/integration/archivum_test.go |  94 ++++++++++++++++
+ web_src/css/archivum.css           |  45 ++++++++
+ web_src/css/index.css              |   1 +
+ 30 files changed, 1316 insertions(+), 3 deletions(-)
+ create mode 100644 docs/archivum.md
+ create mode 100644 modules/setting/archivum.go
+ create mode 100644 routers/web/upstream.go
+ create mode 100644 routers/web/upstream_media.go
+ create mode 100644 services/archivum/cache.go
+ create mode 100644 services/archivum/catalog.go
+ create mode 100644 services/archivum/catalog_test.go
+ create mode 100644 services/archivum/links.go
+ create mode 100644 services/archivum/media.go
+ create mode 100644 services/archivum/media_test.go
+ create mode 100644 services/archivum/view.go
+ create mode 100644 templates/archivum/activity.tmpl
+ create mode 100644 templates/archivum/repository.tmpl
+ create mode 100644 templates/archivum/upstream.tmpl
+ create mode 100644 tests/integration/archivum_test.go
+ create mode 100644 web_src/css/archivum.css
+
+diff --git a/custom/conf/app.example.ini b/custom/conf/app.example.ini
+index 7a24244..084e3af 100644
+--- a/custom/conf/app.example.ini
++++ b/custom/conf/app.example.ini
+@@ -3125,3 +3125,13 @@ LEVEL = Info
+ ;SERVICE_TYPE = memory
+ ;; Ignored for the "memory" type. For "redis", default to [redis] CONN_STR.
+ ;SERVICE_CONN_STR =
++
++[archivum]
++;; Personal upstream overview, available only to site administrators.
++;ENABLED = false
++;; Use the overview as the signed-in administrator's home page.
++;HOME = false
++;; Written atomically by Archivum's independent metadata collector.
++;DATA_FILE = %(APP_DATA_PATH)s/archivum/upstream.json
++;; Persistent image bytes and capture metadata. Configure [camo] to use /upstream/media.
++;MEDIA_DIR = %(APP_DATA_PATH)s/archivum/media
+diff --git a/docs/archivum.md b/docs/archivum.md
+new file mode 100644
+index 0000000..b7f032f
+--- /dev/null
++++ b/docs/archivum.md
+@@ -0,0 +1,81 @@
++# Personal upstream archive
++
++This fork adds an administrator-only `/upstream` view across organizations,
++repositories, source stars and activity. Gitea still stores the actual Git
++repositories and imported issues. An independent Archivum collector writes a
++versioned JSON catalog atomically; page requests never call a source API.
++
++```ini
++[archivum]
++ENABLED = true
++HOME = true
++DATA_FILE = /data/gitea/archivum/upstream.json
++MEDIA_DIR = /data/gitea/archivum/media
++```
++
++`HOME` redirects signed-in administrators to the overview. `/?local=1` opens
++the ordinary Gitea push feed. Other accounts retain the ordinary interface and
++cannot access the private catalog. Disabling the feature restores normal
++navigation without changing repositories or upstream stars.
++
++The catalog has `schema_version: 1`, source account, generation time, collection
++errors, organizations, repositories and events. The structs in
++`services/archivum/catalog.go` define the contract. A failed refresh leaves the
++last file available; the view warns when it is over three hours old. Partial
++collections report errors. Source unavailable does not mean deleted.
++
++Repository names open local copies where present, otherwise cached metadata.
++Activity opens locally stored text. Markdown in activity is deliberately shown
++as text, so embedded images and scripts cannot load remote resources. Links
++labelled **View original** are the explicit route to the upstream website.
++Default-branch matches are distinct from completed Git/LFS backup verification.
++The mirror-elmo comparison uses the immutable original snapshot's HEAD.
++
++## Persistent image cache
++
++Gitea's existing Camo rewriting can route README and issue images into this
++fork's local image cache:
++
++```ini
++[camo]
++ENABLED = true
++ALWAYS = true
++SERVER_URL = http://your-gitea-host/upstream/media
++HMAC_KEY = a-private-random-key
++```
++
++Use the real Gitea root URL including any subpath. Keep the key in private
++configuration. Camo must use this local endpoint to obtain persistence; a
++third-party proxy is not an archive. Image access requires an administrator
++session and a valid signed URL.
++
++The first request downloads the image server-side and writes the bytes plus a
++JSON receipt (original URL, content type, size, SHA-256 and capture time).
++Subsequent requests read those files without contacting the source. There is
++no expiry or automatic eviction: images are snapshots of their first capture.
++This is capture on first viewing, not a claim that every unseen image has
++already been downloaded. Never delete the cache as disposable application data.
++
++Downloads are limited to public HTTP(S) hosts on standard ports, including all
++redirects, with dial-time protection against private addresses and DNS
++rebinding. Each file is limited to 20 MiB and a 20-second request. Only image
++media types are served, with `nosniff` and a sandboxed content security policy.
++An unavailable uncached image produces a local error, never a remote fallback.
++SVG scripts and external subresources are blocked. Videos, arbitrary embedded
++HTML and linked websites are outside this image cache's coverage.
++
++Back up both catalog and media directory with the Gitea data volume. Preserve
++the collector's raw provider JSON and activity history separately. The Pi
++deployment and refresh schedule are documented in Archivum's `docs/pi-runbook.md`.
++
++## Recovery compatibility
++
++The `archivum-recovery3` build retains bounded metadata/PR-patch retries and the
++verified release-asset cache used by the existing recovery jobs. Configure the
++private `[migrations] ARCHIVUM_ASSET_CACHE_DIR` path as before. Downloaded and
++cached release assets are checked against expected lengths. Do not replace this
++image with an unpatched upstream image while those recovery jobs depend on it.
++
++Relevant validation: Go tests in `services/archivum`, the
++`TestArchivumAccessAndRendering` integration test, migration package tests,
++Go/template lint and browser checks with remote requests blocked.
+diff --git a/modules/markup/camo.go b/modules/markup/camo.go
+index 6c10dee..6768cc4 100644
+--- a/modules/markup/camo.go
++++ b/modules/markup/camo.go
+@@ -35,8 +35,11 @@ func b64encode(data []byte) string {
+ 
+ func camoHandleLink(link string) string {
+ 	if setting.Camo.Enabled {
++		if strings.HasPrefix(link, "//") {
++			link = "https:" + link
++		}
+ 		lnkURL, err := url.Parse(link)
+-		if err == nil && lnkURL.IsAbs() && !strings.HasPrefix(link, setting.AppURL) &&
++		if err == nil && (lnkURL.Scheme == "http" || lnkURL.Scheme == "https") && !strings.HasPrefix(link, setting.AppURL) &&
+ 			(setting.Camo.Always || lnkURL.Scheme != "https") {
+ 			return CamoEncode(link)
+ 		}
+diff --git a/modules/markup/camo_test.go b/modules/markup/camo_test.go
+index d432b9d..18e5074 100644
+--- a/modules/markup/camo_test.go
++++ b/modules/markup/camo_test.go
+@@ -29,6 +29,8 @@ func TestCamoHandleLink(t *testing.T) {
+ 		camoHandleLink("http://testimages.org/img.jpg"))
+ 
+ 	setting.Camo.Always = true
++	assert.Equal(t, CamoEncode("https://testimages.org/img.jpg"), camoHandleLink("//testimages.org/img.jpg"))
++	assert.Equal(t, "data:image/png;base64,AAAA", camoHandleLink("data:image/png;base64,AAAA"))
+ 	assert.Equal(t,
+ 		"https://gitea.com/img.jpg",
+ 		camoHandleLink("https://gitea.com/img.jpg"))
+diff --git a/modules/markup/html.go b/modules/markup/html.go
+index f641142..b0e70a5 100644
+--- a/modules/markup/html.go
++++ b/modules/markup/html.go
+@@ -15,6 +15,7 @@ import (
+ 	"gitea.dev/modules/htmlutil"
+ 	"gitea.dev/modules/log"
+ 	"gitea.dev/modules/markup/common"
++	"gitea.dev/modules/setting"
+ 	"gitea.dev/modules/translation"
+ 	"gitea.dev/modules/util"
+ 
+@@ -355,6 +356,10 @@ func visitNode(ctx *RenderContext, procs []processor, node *html.Node) *html.Nod
+ 		return visitNodeImg(ctx, node)
+ 	} else if node.Data == "video" {
+ 		return visitNodeVideo(ctx, node)
++	} else if node.Data == "source" && setting.Archivum.Enabled && setting.Camo.Enabled {
++		next := node.NextSibling
++		node.Parent.RemoveChild(node) // use the cached picture fallback instead of an unproxied srcset
++		return next
+ 	}
+ 
+ 	if node.Data == "a" {
+diff --git a/modules/markup/html_node.go b/modules/markup/html_node.go
+index 0447b6d..1f72fef 100644
+--- a/modules/markup/html_node.go
++++ b/modules/markup/html_node.go
+@@ -7,6 +7,7 @@ import (
+ 	"strings"
+ 
+ 	"gitea.dev/modules/markup/common"
++	"gitea.dev/modules/setting"
+ 
+ 	"golang.org/x/net/html"
+ )
+@@ -152,8 +153,12 @@ func visitNodeImg(ctx *RenderContext, img *html.Node) (next *html.Node) {
+ 			cnt++
+ 		}
+ 		if isLinkable {
++			imageLink := ctx.RenderHelper.ResolveLink(imgSrcOrigin, LinkTypeDefault)
++			if setting.Archivum.Enabled && setting.Camo.Enabled {
++				imageLink = camoHandleLink(ctx.RenderHelper.ResolveLink(imgSrcOrigin, LinkTypeMedia))
++			}
+ 			wrapper := &html.Node{Type: html.ElementNode, Data: "a", Attr: []html.Attribute{
+-				{Key: "href", Val: ctx.RenderHelper.ResolveLink(imgSrcOrigin, LinkTypeDefault)},
++				{Key: "href", Val: imageLink},
+ 				{Key: "target", Val: "_blank"},
+ 			}}
+ 			parent := img.Parent
+diff --git a/modules/markup/html_test.go b/modules/markup/html_test.go
+index bdf0ad3..a8ad051 100644
+--- a/modules/markup/html_test.go
++++ b/modules/markup/html_test.go
+@@ -34,6 +34,22 @@ func testRenderString(ctx *markup.RenderContext, content string) (string, error)
+ 	return buf.String(), err
+ }
+ 
++func TestArchivumMediaLinksStayLocal(t *testing.T) {
++	defer testModule.MockVariableValue(&setting.Archivum.Enabled, true)()
++	defer testModule.MockVariableValue(&setting.Camo.Enabled, true)()
++	defer testModule.MockVariableValue(&setting.Camo.Always, true)()
++	defer testModule.MockVariableValue(&setting.Camo.ServerURL, "/upstream/media")()
++	defer testModule.MockVariableValue(&setting.Camo.HMACKey, "test-key")()
++	var result strings.Builder
++	err := markup.PostProcessDefault(markup.NewTestRenderContext(), strings.NewReader(`<picture><source srcset="https://external.invalid/dark.png"><img src="https://external.invalid/image.png"></picture>`), &result)
++	require.NoError(t, err)
++	link := markup.CamoEncode("https://external.invalid/image.png")
++	require.Contains(t, result.String(), `src="`+link+`"`)
++	require.Contains(t, result.String(), `href="`+link+`"`)
++	require.NotContains(t, result.String(), "srcset")
++	require.NotContains(t, result.String(), "https://external.invalid")
++}
++
+ func TestRender_Commits(t *testing.T) {
+ 	test := func(input, expected string) {
+ 		rctx := markup.NewTestRenderContext(markup.TestAppURL, localMetas).WithRelativePath("a.md")
+diff --git a/modules/setting/archivum.go b/modules/setting/archivum.go
+new file mode 100644
+index 0000000..0f2dac5
+--- /dev/null
++++ b/modules/setting/archivum.go
+@@ -0,0 +1,21 @@
++// Copyright 2026 The Gitea Authors. All rights reserved.
++// SPDX-License-Identifier: MIT
++
++package setting
++
++import "path/filepath"
++
++var Archivum = struct {
++	Enabled  bool
++	Home     bool
++	DataFile string
++	MediaDir string
++}{}
++
++func loadArchivumFrom(cfg ConfigProvider) {
++	sec := cfg.Section("archivum")
++	Archivum.Enabled = sec.Key("ENABLED").MustBool(false)
++	Archivum.Home = sec.Key("HOME").MustBool(false)
++	Archivum.DataFile = sec.Key("DATA_FILE").MustString(filepath.Join(AppDataPath, "archivum", "upstream.json"))
++	Archivum.MediaDir = sec.Key("MEDIA_DIR").MustString(filepath.Join(AppDataPath, "archivum", "media"))
++}
+diff --git a/modules/setting/setting.go b/modules/setting/setting.go
+index 94d3432..190a35a 100644
+--- a/modules/setting/setting.go
++++ b/modules/setting/setting.go
+@@ -163,6 +163,7 @@ func loadCommonSettingsFrom(cfg ConfigProvider) error {
+ 	loadRedisFrom(cfg)
+ 	loadGlobalLockFrom(cfg)
+ 	loadOtherFrom(cfg)
++	loadArchivumFrom(cfg)
+ 	return nil
+ }
+ 
+diff --git a/modules/templates/helper.go b/modules/templates/helper.go
+index c4f0f16..777300a 100644
+--- a/modules/templates/helper.go
++++ b/modules/templates/helper.go
+@@ -72,6 +72,7 @@ func newFuncMapWebPage() template.FuncMap {
+ 
+ 		// -----------------------------------------------------------------
+ 		// setting
++		"ArchivumEnabled": func() bool { return setting.Archivum.Enabled },
+ 		"AppName": func() string {
+ 			return setting.AppName
+ 		},
+diff --git a/routers/web/home.go b/routers/web/home.go
+index c075629..b4b404b 100644
+--- a/routers/web/home.go
++++ b/routers/web/home.go
+@@ -25,6 +25,10 @@ const tplHome templates.TplName = "home"
+ 
+ func Home(ctx *context.Context) {
+ 	if ctx.IsSigned {
++		if setting.Archivum.Enabled && setting.Archivum.Home && ctx.Doer.IsAdmin && ctx.FormString("local") != "1" {
++			ctx.Redirect(setting.AppSubURL + "/upstream")
++			return
++		}
+ 		user.Dashboard(ctx)
+ 		return
+ 	} else if setting.LandingPageURL != setting.LandingPageHome {
+diff --git a/routers/web/upstream.go b/routers/web/upstream.go
+new file mode 100644
+index 0000000..1567d5d
+--- /dev/null
++++ b/routers/web/upstream.go
+@@ -0,0 +1,75 @@
++// Copyright 2026 The Gitea Authors. All rights reserved.
++// SPDX-License-Identifier: MIT
++
++package web
++
++import (
++	"net/http"
++	"strings"
++
++	"gitea.dev/modules/setting"
++	"gitea.dev/services/archivum"
++	"gitea.dev/services/context"
++)
++
++func Upstream(ctx *context.Context) {
++	catalog := upstreamCatalog(ctx)
++	if catalog == nil {
++		return
++	}
++	ctx.Data["Upstream"] = archivum.BuildView(catalog, ctx.Req.URL.Query(), setting.AppSubURL+"/upstream")
++	ctx.HTML(http.StatusOK, "archivum/upstream")
++}
++
++func upstreamCatalog(ctx *context.Context) *archivum.Catalog {
++	if !setting.Archivum.Enabled || ctx.Doer == nil || !ctx.Doer.IsAdmin {
++		ctx.NotFound(nil)
++		return nil
++	}
++	ctx.Data["Title"] = "Upstream"
++	ctx.Data["PageIsUpstream"] = true
++	ctx.Resp.Header().Set("Cache-Control", "private, no-store")
++	catalog, err := archivum.LoadCatalog(setting.Archivum.DataFile)
++	if err != nil {
++		ctx.ServerError("Read upstream catalog", err)
++		return nil
++	}
++	ctx.Data["Catalog"] = catalog
++	return catalog
++}
++
++func UpstreamRepository(ctx *context.Context) {
++	catalog := upstreamCatalog(ctx)
++	if catalog == nil {
++		return
++	}
++	for _, repo := range catalog.Repositories {
++		if strings.EqualFold(repo.Name, ctx.FormString("name")) && repo.Provider == ctx.FormString("provider") {
++			ctx.Data["CachedRepository"] = repo
++			ctx.HTML(http.StatusOK, "archivum/repository")
++			return
++		}
++	}
++	ctx.NotFound(nil)
++}
++
++func UpstreamActivity(ctx *context.Context) {
++	catalog := upstreamCatalog(ctx)
++	if catalog == nil {
++		return
++	}
++	for _, event := range catalog.Events {
++		if event.ID == ctx.FormString("id") {
++			ctx.Data["CachedEvent"] = event
++			for _, repo := range catalog.Repositories {
++				if repo.Provider == event.Provider && strings.EqualFold(repo.Name, event.Name) {
++					ctx.Data["CachedRepository"] = repo
++					break
++				}
++			}
++			ctx.HTML(http.StatusOK, "archivum/activity")
++			return
++		}
++	}
++	ctx.NotFound(nil)
++}
+diff --git a/routers/web/upstream_media.go b/routers/web/upstream_media.go
+new file mode 100644
+index 0000000..3d81ace
+--- /dev/null
++++ b/routers/web/upstream_media.go
+@@ -0,0 +1,40 @@
++// Copyright 2026 The Gitea Authors. All rights reserved.
++// SPDX-License-Identifier: MIT
++
++package web
++
++import (
++	"net/http"
++	"os"
++	"time"
++
++	"gitea.dev/modules/setting"
++	"gitea.dev/services/archivum"
++	"gitea.dev/services/context"
++)
++
++func UpstreamMedia(ctx *context.Context) {
++	if !setting.Archivum.Enabled || !setting.Camo.Enabled {
++		ctx.NotFound(nil)
++		return
++	}
++	media, err := archivum.CacheMedia(ctx, setting.Archivum.MediaDir, ctx.PathParam("signature"), ctx.PathParam("encoded"), setting.Camo.HMACKey)
++	if err != nil {
++		ctx.Resp.WriteHeader(http.StatusBadGateway)
++		return
++	}
++	f, err := os.Open(media.Path)
++	if err != nil {
++		ctx.Resp.WriteHeader(http.StatusNotFound)
++		return
++	}
++	defer f.Close()
++	ctx.Resp.Header().Set("Content-Type", media.ContentType)
++	ctx.Resp.Header().Set("Cache-Control", "private, max-age=86400")
++	ctx.Resp.Header().Set("X-Content-Type-Options", "nosniff")
++	ctx.Resp.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
++	ctx.Resp.Header().Set("ETag", `"`+media.SHA256+`"`)
++	ctx.Resp.Header().Set("X-Archivum-Captured-At", media.CapturedAt)
++	captured, _ := time.Parse(time.RFC3339, media.CapturedAt)
++	http.ServeContent(ctx.Resp, ctx.Req, "cached-image", captured, f)
++}
+diff --git a/routers/web/web.go b/routers/web/web.go
+index 1ef407c..c2e271f 100644
+--- a/routers/web/web.go
++++ b/routers/web/web.go
+@@ -767,6 +767,10 @@ func registerWebRoutes(m *web.Router, webAuth *AuthMiddleware) {
+ 	m.Get("/avatar/{hash}", user.AvatarByEmailHash)
+ 
+ 	adminReq := verifyAuthWithOptionsWeb(&common.VerifyOptions{SignInRequired: true, AdminRequired: true})
++	m.Get("/upstream", adminReq, Upstream)
++	m.Get("/upstream/repository", adminReq, UpstreamRepository)
++	m.Get("/upstream/activity", adminReq, UpstreamActivity)
++	m.Get("/upstream/media/{signature}/{encoded}", adminReq, UpstreamMedia)
+ 
+ 	// ***** START: Admin *****
+ 	m.Group("/-/admin", func() {
+diff --git a/services/archivum/cache.go b/services/archivum/cache.go
+new file mode 100644
+index 0000000..537c31b
+--- /dev/null
++++ b/services/archivum/cache.go
+@@ -0,0 +1,60 @@
++// Copyright 2026 The Gitea Authors. All rights reserved.
++// SPDX-License-Identifier: MIT
++
++package archivum
++
++import (
++	"os"
++	"sync"
++	"time"
++)
++
++var catalogCache struct {
++	sync.Mutex
++	path     string
++	modified time.Time
++	size     int64
++	catalog  *Catalog
++	local    map[int64]Repository
++}
++
++func LoadCatalog(path string) (*Catalog, error) {
++	catalogCache.Lock()
++	defer catalogCache.Unlock()
++	return loadCatalogLocked(path)
++}
++
++func loadCatalogLocked(path string) (*Catalog, error) {
++	info, err := os.Stat(path)
++	if err != nil {
++		return nil, err
++	}
++	if catalogCache.path == path && catalogCache.modified.Equal(info.ModTime()) && catalogCache.size == info.Size() {
++		return catalogCache.catalog, nil
++	}
++	catalog, err := ReadCatalog(path)
++	if err != nil {
++		return nil, err
++	}
++	local := map[int64]Repository{}
++	for _, repo := range catalog.Repositories {
++		if repo.LocalID != 0 {
++			local[repo.LocalID] = repo
++		}
++	}
++	catalogCache.path, catalogCache.modified, catalogCache.size = path, info.ModTime(), info.Size()
++	catalogCache.catalog, catalogCache.local = catalog, local
++	return catalog, nil
++}
++
++func LookupLocal(path string, id int64) *Repository {
++	catalogCache.Lock()
++	defer catalogCache.Unlock()
++	if _, err := loadCatalogLocked(path); err != nil {
++		return nil
++	}
++	if repo, ok := catalogCache.local[id]; ok {
++		return &repo
++	}
++	return nil
++}
+diff --git a/services/archivum/catalog.go b/services/archivum/catalog.go
+new file mode 100644
+index 0000000..faaf0b5
+--- /dev/null
++++ b/services/archivum/catalog.go
+@@ -0,0 +1,169 @@
++// Copyright 2026 The Gitea Authors. All rights reserved.
++// SPDX-License-Identifier: MIT
++
++package archivum
++
++import (
++	"errors"
++	"fmt"
++	"io"
++	"net/url"
++	"os"
++	"regexp"
++	"strings"
++	"time"
++
++	"gitea.dev/modules/json"
++)
++
++type Repository struct {
++	Provider             string   `json:"provider"`
++	Host                 string   `json:"host"`
++	SourceID             string   `json:"source_id"`
++	Name                 string   `json:"name"`
++	Owner                string   `json:"owner"`
++	URL                  string   `json:"url"`
++	Description          string   `json:"description"`
++	Language             string   `json:"language"`
++	Stars                int      `json:"stars"`
++	Forks                int      `json:"forks"`
++	Starred              bool     `json:"starred"`
++	StarredAt            string   `json:"starred_at"`
++	Archived             bool     `json:"archived"`
++	Fork                 bool     `json:"fork"`
++	PushedAt             string   `json:"pushed_at"`
++	CheckedAt            string   `json:"checked_at"`
++	DefaultBranch        string   `json:"default_branch"`
++	HeadOID              string   `json:"head_oid"`
++	CommitTitle          string   `json:"commit_title"`
++	CommitBody           string   `json:"commit_body"`
++	CommittedAt          string   `json:"committed_at"`
++	CommitAuthor         string   `json:"commit_author"`
++	LocalName            string   `json:"local_name"`
++	LocalID              int64    `json:"local_id"`
++	LocalOID             string   `json:"local_oid"`
++	Status               string   `json:"status"`
++	VerifiedAt           string   `json:"verified_at"`
++	BaselineOID          string   `json:"baseline_oid"`
++	BaselineAt           string   `json:"baseline_at"`
++	ChangedSinceBaseline bool     `json:"changed_since_baseline"`
++	Topics               []string `json:"topics"`
++}
++
++type Event struct {
++	ID        string `json:"id"`
++	Provider  string `json:"provider"`
++	Name      string `json:"name"`
++	Actor     string `json:"actor"`
++	Kind      string `json:"kind"`
++	Title     string `json:"title"`
++	Body      string `json:"body"`
++	URL       string `json:"url"`
++	CreatedAt string `json:"created_at"`
++}
++
++type Catalog struct {
++	SchemaVersion int          `json:"schema_version"`
++	GeneratedAt   string       `json:"generated_at"`
++	Account       string       `json:"account"`
++	Complete      bool         `json:"complete"`
++	StarsComplete bool         `json:"stars_complete"`
++	Errors        []string     `json:"errors"`
++	Organizations []string     `json:"organizations"`
++	Repositories  []Repository `json:"repositories"`
++	Events        []Event      `json:"events"`
++	Coverage      string       `json:"coverage"`
++}
++
++var (
++	namePattern = regexp.MustCompile(`^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$`)
++	oidPattern  = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
++)
++
++func validName(name string) bool {
++	if !namePattern.MatchString(name) {
++		return false
++	}
++	for segment := range strings.SplitSeq(name, "/") {
++		if segment == "." || segment == ".." {
++			return false
++		}
++	}
++	return true
++}
++
++func validURL(raw, host string) bool {
++	u, err := url.Parse(raw)
++	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Hostname() == host && host != "" && u.User == nil
++}
++
++func ReadCatalog(path string) (*Catalog, error) {
++	f, err := os.Open(path)
++	if err != nil {
++		return nil, err
++	}
++	defer f.Close()
++	info, err := f.Stat()
++	if err != nil {
++		return nil, err
++	}
++	const limit = 64 * 1024 * 1024
++	if info.Size() > limit {
++		return nil, fmt.Errorf("upstream catalog exceeds %d bytes", limit)
++	}
++	var catalog Catalog
++	if err := json.NewDecoder(io.LimitReader(f, limit)).Decode(&catalog); err != nil {
++		return nil, err
++	}
++	if catalog.SchemaVersion != 1 {
++		return nil, fmt.Errorf("unsupported upstream catalog version %d", catalog.SchemaVersion)
++	}
++	hosts := map[string]string{}
++	for _, repo := range catalog.Repositories {
++		if !validName(repo.Name) || (repo.LocalName != "" && !validName(repo.LocalName)) || !validURL(repo.URL, repo.Host) {
++			return nil, errors.New("invalid upstream repository identity")
++		}
++		for _, oid := range []string{repo.HeadOID, repo.LocalOID, repo.BaselineOID} {
++			if oid != "" && !oidPattern.MatchString(oid) {
++				return nil, errors.New("invalid upstream commit ID")
++			}
++		}
++		hosts[repo.Provider+":"+strings.ToLower(repo.Name)] = repo.Host
++	}
++	for _, event := range catalog.Events {
++		if !validURL(event.URL, hosts[event.Provider+":"+strings.ToLower(event.Name)]) {
++			return nil, errors.New("invalid upstream event URL")
++		}
++	}
++	return &catalog, nil
++}
++
++func parseTime(value string) time.Time {
++	t, _ := time.Parse(time.RFC3339, value)
++	return t
++}
++
++func (c *Catalog) GeneratedTime() time.Time { return parseTime(c.GeneratedAt) }
++func (c *Catalog) Stale() bool              { return time.Since(c.GeneratedTime()) > 3*time.Hour }
++func (r Repository) PushedTime() time.Time  { return parseTime(r.PushedAt) }
++func (r Repository) VerifiedTime() time.Time {
++	return parseTime(r.VerifiedAt)
++}
++func (e Event) CreatedTime() time.Time { return parseTime(e.CreatedAt) }
++
++func (r Repository) StatusText() string {
++	switch r.Status {
++	case "current":
++		return "Default branch matches"
++	case "behind":
++		return "Default branch changed"
++	case "pending":
++		return "Awaiting archive"
++	case "unavailable":
++		return "Source unavailable"
++	case "empty":
++		return "Empty repository"
++	default:
++		return "Not compared"
++	}
++}
+diff --git a/services/archivum/catalog_test.go b/services/archivum/catalog_test.go
+new file mode 100644
+index 0000000..12410be
+--- /dev/null
++++ b/services/archivum/catalog_test.go
+@@ -0,0 +1,82 @@
++// Copyright 2026 The Gitea Authors. All rights reserved.
++// SPDX-License-Identifier: MIT
++
++package archivum
++
++import (
++	"net/url"
++	"os"
++	"path/filepath"
++	"testing"
++
++	"gitea.dev/modules/json"
++
++	"github.com/stretchr/testify/require"
++)
++
++func TestCatalogRejectsUnsafeLinks(t *testing.T) {
++	catalog := Catalog{
++		SchemaVersion: 1, Repositories: []Repository{{Provider: "GitHub", Host: "github.com", Name: "Org/repo", URL: "https://github.com/Org/repo"}},
++		Events: []Event{{Provider: "GitHub", Name: "org/repo", URL: "https://github.com/Org/repo/issues/1"}},
++	}
++	path := filepath.Join(t.TempDir(), "catalog.json")
++	write := func() {
++		data, err := json.Marshal(catalog)
++		require.NoError(t, err)
++		require.NoError(t, os.WriteFile(path, data, 0o600))
++	}
++	write()
++	_, err := ReadCatalog(path)
++	require.NoError(t, err)
++	catalog.Events[0].URL = "javascript:alert(1)"
++	write()
++	_, err = ReadCatalog(path)
++	require.Error(t, err)
++	catalog.Events = nil
++	catalog.Repositories[0].LocalName = "../settings"
++	write()
++	_, err = ReadCatalog(path)
++	require.Error(t, err)
++}
++
++func TestViewUsesSourceStarsAndScopesActivity(t *testing.T) {
++	catalog := &Catalog{Organizations: []string{"Org"}, Repositories: []Repository{
++		{Provider: "GitHub", Name: "Org/old", Owner: "Org", Starred: true, Stars: 200, Status: "behind", ChangedSinceBaseline: true},
++		{Provider: "GitHub", Name: "Org/current", Owner: "Org", Stars: 2, Status: "current", LocalName: "Org/current"},
++		{Provider: "GitHub", Name: "Other/repo", Owner: "Other", Starred: true, Stars: 900},
++	}, Events: []Event{
++		{Provider: "GitHub", Name: "org/old", ID: "old", CreatedAt: "2025-01-01T00:00:00Z"},
++		{Provider: "GitHub", Name: "Org/old", ID: "new", CreatedAt: "2026-01-01T00:00:00Z"},
++		{Provider: "GitHub", Name: "Org/current", ID: "unstarred"},
++	}}
++	view := BuildView(catalog, url.Values{"view": {"activity"}, "owner": {"org"}, "starred": {"1"}}, "/gitea/upstream")
++	require.Equal(t, 2, view.Total)
++	require.Equal(t, "new", view.Events[0].ID)
++	require.Equal(t, 2, view.StarCount)
++	require.Equal(t, 1, view.LocalCount)
++	require.Equal(t, 1, view.ChangedCount)
++	require.Equal(t, 1, view.BehindCount)
++	require.Len(t, view.Organizations, 1)
++	view = BuildView(catalog, url.Values{"view": {"changed"}, "page": {"-30"}}, "/upstream")
++	require.Len(t, view.Repositories, 1)
++	require.Equal(t, "Org/old", view.Repositories[0].Name)
++	require.Equal(t, 1, view.Page)
++	require.Equal(t, "old", catalog.Events[0].ID, "sorting must not mutate the shared catalog")
++}
++
++func TestViewPaginationKeepsFilters(t *testing.T) {
++	catalog := &Catalog{}
++	for range 70 {
++		catalog.Repositories = append(catalog.Repositories, Repository{Name: "Org/repo", Owner: "Org", Starred: true})
++	}
++	query := url.Values{"owner": {"Org"}, "view": {"stars"}, "q": {"repo"}}
++	view := BuildView(catalog, query, "/upstream")
++	require.Len(t, view.Repositories, 50)
++	require.Equal(t, 2, view.Pages)
++	next, err := url.Parse(view.Next)
++	require.NoError(t, err)
++	require.Equal(t, "Org", next.Query().Get("owner"))
++	require.Equal(t, "stars", next.Query().Get("view"))
++	require.Equal(t, "2", next.Query().Get("page"))
++	require.Empty(t, query.Get("page"))
++}
+diff --git a/services/archivum/links.go b/services/archivum/links.go
+new file mode 100644
+index 0000000..7551551
+--- /dev/null
++++ b/services/archivum/links.go
+@@ -0,0 +1,39 @@
++// Copyright 2026 The Gitea Authors. All rights reserved.
++// SPDX-License-Identifier: MIT
++
++package archivum
++
++import (
++	"net/url"
++
++	"gitea.dev/modules/setting"
++)
++
++func (r Repository) CachedLink() string {
++	return setting.AppSubURL + "/upstream/repository?" + url.Values{"provider": {r.Provider}, "name": {r.Name}}.Encode()
++}
++
++func (r Repository) Link() string {
++	if r.LocalName != "" {
++		return setting.AppSubURL + "/" + r.LocalName
++	}
++	return r.CachedLink()
++}
++
++func (e Event) CachedLink() string {
++	return setting.AppSubURL + "/upstream/activity?" + url.Values{"id": {e.ID}}.Encode()
++}
++
++func (r Repository) LocalCommitLink() string {
++	if r.LocalName != "" && r.HeadOID != "" && r.HeadOID == r.LocalOID {
++		return r.Link() + "/commit/" + r.HeadOID
++	}
++	return ""
++}
++
++func (r Repository) LocalCompareLink() string {
++	if r.LocalCommitLink() != "" && r.BaselineOID != "" {
++		return r.Link() + "/compare/" + r.BaselineOID + "..." + r.HeadOID
++	}
++	return ""
++}
+diff --git a/services/archivum/media.go b/services/archivum/media.go
+new file mode 100644
+index 0000000..3da531d
+--- /dev/null
++++ b/services/archivum/media.go
+@@ -0,0 +1,136 @@
++// Copyright 2026 The Gitea Authors. All rights reserved.
++// SPDX-License-Identifier: MIT
++
++package archivum
++
++import (
++	"context"
++	"crypto/hmac"
++	"crypto/sha1"
++	"crypto/sha256"
++	"encoding/base64"
++	"encoding/hex"
++	"errors"
++	"io"
++	"mime"
++	"net/http"
++	"net/url"
++	"os"
++	"path/filepath"
++	"sync"
++	"time"
++
++	"gitea.dev/modules/egress/policy"
++	"gitea.dev/modules/json"
++)
++
++const mediaLimit = 20 * 1024 * 1024
++
++var mediaLocks [32]sync.Mutex
++
++var mediaHTTPClient = &http.Client{
++	Timeout: 20 * time.Second,
++	Transport: policy.NewPolicy("archivum media", policy.Lax,
++		policy.WithLocalNeedsIPAllow()).NewHTTPTransport(),
++	CheckRedirect: func(req *http.Request, via []*http.Request) error {
++		if len(via) >= 5 || !validMediaURL(req.URL) {
++			return errors.New("invalid media redirect")
++		}
++		return nil
++	},
++}
++
++type Media struct {
++	URL         string `json:"url"`
++	ContentType string `json:"content_type"`
++	Size        int64  `json:"size"`
++	SHA256      string `json:"sha256"`
++	CapturedAt  string `json:"captured_at"`
++	Path        string `json:"-"`
++}
++
++func validMediaURL(u *url.URL) bool {
++	return (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != "" && u.User == nil &&
++		(u.Port() == "" || u.Port() == "80" || u.Port() == "443")
++}
++
++func CacheMedia(ctx context.Context, root, signature, encoded, key string) (*Media, error) {
++	raw, err := base64.RawURLEncoding.DecodeString(encoded)
++	if err != nil || len(raw) > 8192 || key == "" {
++		return nil, errors.New("invalid media link")
++	}
++	mac := hmac.New(sha1.New, []byte(key))
++	_, _ = mac.Write(raw)
++	sig, err := base64.RawURLEncoding.DecodeString(signature)
++	if err != nil || !hmac.Equal(sig, mac.Sum(nil)) {
++		return nil, errors.New("invalid media signature")
++	}
++	u, err := url.Parse(string(raw))
++	if err != nil || !validMediaURL(u) {
++		return nil, errors.New("invalid media URL")
++	}
++	digest := sha256.Sum256(raw)
++	id := hex.EncodeToString(digest[:])
++	lock := &mediaLocks[int(digest[0])%len(mediaLocks)]
++	lock.Lock()
++	defer lock.Unlock()
++	path := filepath.Join(root, id)
++	var media Media
++	if data, err := os.ReadFile(path + ".json"); err == nil && json.Unmarshal(data, &media) == nil && media.URL == string(raw) {
++		if info, err := os.Stat(path); err == nil && info.Size() == media.Size {
++			media.Path = path
++			return &media, nil
++		}
++	}
++	req, err := http.NewRequestWithContext(ctx, http.MethodGet, string(raw), nil)
++	if err != nil {
++		return nil, err
++	}
++	req.Header.Set("User-Agent", "Archivum image archive")
++	response, err := mediaHTTPClient.Do(req)
++	if err != nil {
++		return nil, err
++	}
++	defer response.Body.Close()
++	if response.StatusCode != http.StatusOK || response.ContentLength > mediaLimit {
++		return nil, errors.New("source image unavailable or too large")
++	}
++	typ, _, err := mime.ParseMediaType(response.Header.Get("Content-Type"))
++	if err != nil {
++		return nil, errors.New("invalid source image type")
++	}
++	switch typ {
++	case "image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/svg+xml", "image/x-icon", "image/vnd.microsoft.icon":
++	default:
++		return nil, errors.New("unsupported source image type")
++	}
++	if err := os.MkdirAll(root, 0o750); err != nil {
++		return nil, err
++	}
++	f, err := os.CreateTemp(root, ".download-*")
++	if err != nil {
++		return nil, err
++	}
++	defer os.Remove(f.Name())
++	hash := sha256.New()
++	n, copyErr := io.Copy(io.MultiWriter(f, hash), io.LimitReader(response.Body, mediaLimit+1))
++	closeErr := f.Close()
++	if copyErr != nil || closeErr != nil || n == 0 || n > mediaLimit || (response.ContentLength >= 0 && response.ContentLength != n) {
++		return nil, errors.New("incomplete or oversized source image")
++	}
++	if err := os.Rename(f.Name(), path); err != nil {
++		return nil, err
++	}
++	media = Media{
++		URL: string(raw), ContentType: typ, Size: n, SHA256: hex.EncodeToString(hash.Sum(nil)),
++		CapturedAt: time.Now().UTC().Format(time.RFC3339), Path: path,
++	}
++	data, err := json.Marshal(media)
++	if err != nil {
++		return nil, err
++	}
++	if err := os.WriteFile(path+".json", data, 0o600); err != nil {
++		return nil, err
++	}
++	return &media, nil
++}
+diff --git a/services/archivum/media_test.go b/services/archivum/media_test.go
+new file mode 100644
+index 0000000..a7c2338
+--- /dev/null
++++ b/services/archivum/media_test.go
+@@ -0,0 +1,73 @@
++// Copyright 2026 The Gitea Authors. All rights reserved.
++// SPDX-License-Identifier: MIT
++
++package archivum
++
++import (
++	"context"
++	"crypto/hmac"
++	"crypto/sha1"
++	"encoding/base64"
++	"io"
++	"net/http"
++	"os"
++	"strings"
++	"testing"
++
++	"gitea.dev/modules/test"
++
++	"github.com/stretchr/testify/require"
++)
++
++type mediaRoundTripper func(*http.Request) (*http.Response, error)
++
++func (f mediaRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
++
++func TestMediaCacheSurvivesSourceDisappearance(t *testing.T) {
++	const key = "private-test-key"
++	raw := "https://images.example.com/a.svg"
++	mac := hmac.New(sha1.New, []byte(key))
++	_, _ = mac.Write([]byte(raw))
++	signature, encoded := base64.RawURLEncoding.EncodeToString(mac.Sum(nil)), base64.RawURLEncoding.EncodeToString([]byte(raw))
++	calls := 0
++	client := &http.Client{Transport: mediaRoundTripper(func(*http.Request) (*http.Response, error) {
++		calls++
++		return &http.Response{
++			StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"image/svg+xml"}},
++			Body: io.NopCloser(strings.NewReader("<svg></svg>")), ContentLength: 11,
++		}, nil
++	})}
++	defer test.MockVariableValue(&mediaHTTPClient, client)()
++	root := t.TempDir()
++	_, err := CacheMedia(t.Context(), root, "invalid", encoded, key)
++	require.Error(t, err)
++	require.Zero(t, calls)
++	first, err := CacheMedia(t.Context(), root, signature, encoded, key)
++	require.NoError(t, err)
++	data, err := os.ReadFile(first.Path)
++	require.NoError(t, err)
++	require.Equal(t, "<svg></svg>", string(data))
++	require.NotEmpty(t, first.SHA256)
++	cancelled, cancel := context.WithCancel(t.Context())
++	cancel()
++	second, err := CacheMedia(cancelled, root, signature, encoded, key)
++	require.NoError(t, err)
++	require.Equal(t, first, second)
++	require.Equal(t, 1, calls, "cached reads must never call the source")
++	client.Transport = mediaRoundTripper(func(*http.Request) (*http.Response, error) {
++		return &http.Response{
++			StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"image/svg+xml"}},
++			Body: io.NopCloser(strings.NewReader("partial")), ContentLength: 100,
++		}, nil
++	})
++	_, err = CacheMedia(t.Context(), t.TempDir(), signature, encoded, key)
++	require.Error(t, err, "truncated responses must not become cached images")
++}
++
++func TestMediaClientRejectsPrivateAddresses(t *testing.T) {
++	response, err := mediaHTTPClient.Get("http://127.0.0.1:8086/private")
++	if response != nil {
++		response.Body.Close()
++	}
++	require.ErrorContains(t, err, "egress policy")
++}
+diff --git a/services/archivum/view.go b/services/archivum/view.go
+new file mode 100644
+index 0000000..0a37cad
+--- /dev/null
++++ b/services/archivum/view.go
+@@ -0,0 +1,160 @@
++// Copyright 2026 The Gitea Authors. All rights reserved.
++// SPDX-License-Identifier: MIT
++
++package archivum
++
++import (
++	"cmp"
++	"maps"
++	"net/url"
++	"slices"
++	"strconv"
++	"strings"
++)
++
++type Owner struct {
++	Name    string
++	Count   int
++	Changed int
++	URL     string
++}
++
++type View struct {
++	Catalog       *Catalog
++	Repositories  []Repository
++	Events        []Event
++	Owners        []Owner
++	Organizations []Owner
++	Query         string
++	Repository    string
++	Owner         string
++	Tab           string
++	Status        string
++	Starred       bool
++	Sort          string
++	Total         int
++	Page          int
++	Pages         int
++	Previous      string
++	Next          string
++	AllURL        string
++	StarsURL      string
++	ChangedURL    string
++	ActivityURL   string
++	StarCount     int
++	LocalCount    int
++	ChangedCount  int
++	BehindCount   int
++}
++
++func BuildView(catalog *Catalog, query url.Values, baseURL string) *View {
++	v := &View{
++		Catalog: catalog, Query: query.Get("q"), Repository: query.Get("repository"), Owner: query.Get("owner"),
++		Tab: query.Get("view"), Status: query.Get("status"), Sort: query.Get("sort"),
++		Starred: query.Get("starred") == "1" || query.Get("view") == "stars",
++	}
++	v.Page, _ = strconv.Atoi(query.Get("page"))
++	link := func(changes map[string]string) string {
++		copyQuery := maps.Clone(query)
++		copyQuery.Del("page")
++		for key, value := range changes {
++			copyQuery.Set(key, value)
++		}
++		return baseURL + "?" + copyQuery.Encode()
++	}
++	v.AllURL = link(map[string]string{"view": "repos", "starred": "", "status": ""})
++	v.StarsURL = link(map[string]string{"view": "stars", "starred": "1", "status": ""})
++	v.ChangedURL = link(map[string]string{"view": "changed", "starred": "", "status": ""})
++	v.ActivityURL = link(map[string]string{"view": "activity", "status": ""})
++	owners := map[string]*Owner{}
++	matching := map[string]bool{}
++	for _, repo := range catalog.Repositories {
++		key := strings.ToLower(repo.Owner)
++		if owners[key] == nil {
++			owners[key] = &Owner{Name: repo.Owner, URL: link(map[string]string{"owner": repo.Owner, "repository": ""})}
++		}
++		owners[key].Count++
++		if repo.Starred {
++			v.StarCount++
++		}
++		if repo.LocalName != "" {
++			v.LocalCount++
++		}
++		if repo.ChangedSinceBaseline {
++			v.ChangedCount++
++		}
++		if repo.Status == "behind" {
++			v.BehindCount++
++			owners[key].Changed++
++		}
++		if v.Owner != "" && !strings.EqualFold(repo.Owner, v.Owner) {
++			continue
++		}
++		if v.Starred && !repo.Starred {
++			continue
++		}
++		if v.Repository != "" && !strings.EqualFold(repo.Name, v.Repository) {
++			continue
++		}
++		if v.Status != "" && repo.Status != v.Status {
++			continue
++		}
++		if v.Tab == "changed" && !repo.ChangedSinceBaseline {
++			continue
++		}
++		if !strings.Contains(strings.ToLower(repo.Name+" "+repo.Description+" "+repo.Language), strings.ToLower(v.Query)) {
++			continue
++		}
++		v.Repositories = append(v.Repositories, repo)
++		matching[repo.Provider+":"+strings.ToLower(repo.Name)] = true
++	}
++	for _, owner := range owners {
++		v.Owners = append(v.Owners, *owner)
++	}
++	slices.SortFunc(v.Owners, func(a, b Owner) int { return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)) })
++	for _, name := range catalog.Organizations {
++		if owner := owners[strings.ToLower(name)]; owner != nil {
++			v.Organizations = append(v.Organizations, *owner)
++		}
++	}
++	slices.SortFunc(v.Repositories, func(a, b Repository) int {
++		switch v.Sort {
++		case "stars":
++			if n := cmp.Compare(b.Stars, a.Stars); n != 0 {
++				return n
++			}
++		case "name":
++		default:
++			if n := strings.Compare(b.PushedAt, a.PushedAt); n != 0 {
++				return n
++			}
++		}
++		return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
++	})
++	for _, event := range catalog.Events {
++		if matching[event.Provider+":"+strings.ToLower(event.Name)] {
++			v.Events = append(v.Events, event)
++		}
++	}
++	slices.SortFunc(v.Events, func(a, b Event) int { return strings.Compare(b.CreatedAt, a.CreatedAt) })
++	v.Total = len(v.Repositories)
++	if v.Tab == "activity" {
++		v.Total = len(v.Events)
++	}
++	const pageSize = 50
++	v.Pages = max(1, (v.Total+pageSize-1)/pageSize)
++	v.Page = min(max(1, v.Page), v.Pages)
++	start := (v.Page - 1) * pageSize
++	if v.Tab == "activity" {
++		v.Events = v.Events[start:min(start+pageSize, len(v.Events))]
++	} else {
++		v.Repositories = v.Repositories[start:min(start+pageSize, len(v.Repositories))]
++	}
++	if v.Page > 1 {
++		v.Previous = link(map[string]string{"page": strconv.Itoa(v.Page - 1)})
++	}
++	if v.Page < v.Pages {
++		v.Next = link(map[string]string{"page": strconv.Itoa(v.Page + 1)})
++	}
++	return v
++}
+diff --git a/services/context/repo.go b/services/context/repo.go
+index 8389a49..405fc68 100644
+--- a/services/context/repo.go
++++ b/services/context/repo.go
+@@ -34,6 +34,7 @@ import (
+ 	repo_module "gitea.dev/modules/repository"
+ 	"gitea.dev/modules/setting"
+ 	"gitea.dev/modules/util"
++	"gitea.dev/services/archivum"
+ 	asymkey_service "gitea.dev/services/asymkey"
+ 
+ 	"github.com/editorconfig/editorconfig-core-go/v2"
+@@ -641,6 +642,9 @@ func repoAssignmentPrepareTemplateData(ctx *Context, data *repoAssignmentPrepare
+ 	ctx.Data["Title"] = repo.Owner.Name + "/" + repo.Name
+ 	ctx.Data["PageTitleCommon"] = repo.Name + " - " + setting.AppName
+ 	ctx.Data["Repository"] = repo
++	if setting.Archivum.Enabled && ctx.Doer != nil && ctx.Doer.IsAdmin {
++		ctx.Data["UpstreamRepo"] = archivum.LookupLocal(setting.Archivum.DataFile, repo.ID)
++	}
+ 	ctx.Data["Owner"] = ctx.Repo.Repository.Owner
+ 	ctx.Data["CanWriteCode"] = ctx.Repo.Permission.CanWrite(unit_model.TypeCode)
+ 	ctx.Data["CanWriteIssues"] = ctx.Repo.Permission.CanWrite(unit_model.TypeIssues)
+diff --git a/templates/archivum/activity.tmpl b/templates/archivum/activity.tmpl
+new file mode 100644
+index 0000000..a236ab3
+--- /dev/null
++++ b/templates/archivum/activity.tmpl
+@@ -0,0 +1,19 @@
++{{template "base/head" .}}
++{{$event := .CachedEvent}}
++<div role="main" class="page-content explore">
++	<div class="ui container">
++		<p><a href="{{AppSubUrl}}/upstream?view=activity&amp;repository={{$event.Name}}">← Cached repository activity</a></p>
++		<h1>{{$event.Title}}</h1>
++		<p>{{with .CachedRepository}}<a href="{{.Link}}">{{.Name}}</a>{{else}}{{$event.Name}}{{end}} · {{$event.Actor}}</p>
++		<p class="text light">{{$event.Provider}} · {{$event.CreatedAt}} · Cached locally</p>
++		<div class="ui segment">
++			{{if $event.Body}}<pre class="tw-whitespace-pre-wrap tw-break-words">{{$event.Body}}</pre>{{else}}<p>The source event supplied a summary only. No additional text was captured for this event.</p>{{end}}
++		</div>
++		<p class="text light">Source text is displayed without loading embedded remote images or other media.</p>
++		<div class="flex-text-block tw-flex-wrap tw-gap-4">
++			{{with .CachedRepository}}<a href="{{.CachedLink}}">Cached source details</a>{{end}}
++			<a href="{{$event.URL}}" rel="noreferrer">View original on {{$event.Provider}} ↗</a>
++		</div>
++	</div>
++</div>
++{{template "base/footer" .}}
+diff --git a/templates/archivum/repository.tmpl b/templates/archivum/repository.tmpl
+new file mode 100644
+index 0000000..9540724
+--- /dev/null
++++ b/templates/archivum/repository.tmpl
+@@ -0,0 +1,42 @@
++{{template "base/head" .}}
++{{$repo := .CachedRepository}}
++<div role="main" class="page-content explore">
++	<div class="ui container">
++		<p><a href="{{AppSubUrl}}/upstream">← Your upstream archive</a></p>
++		<h1>{{$repo.Name}}</h1>
++		<p>{{$repo.Description}}</p>
++		<div class="flex-text-block tw-flex-wrap tw-gap-4">
++			<span>{{svg "octicon-star"}} {{$repo.Stars}} {{$repo.Provider}} stars</span>
++			{{if $repo.Starred}}<span>{{svg "octicon-star-fill"}} Starred by {{.Catalog.Account}}</span>{{end}}
++			{{if $repo.Language}}<span>{{$repo.Language}}</span>{{end}}
++			<span class="ui basic label">{{$repo.StatusText}}</span>
++		</div>
++		<p class="text light">Cached locally {{DateUtils.TimeSince .Catalog.GeneratedTime}}. These details remain available when the source is offline.</p>
++		<div class="flex-text-block tw-flex-wrap tw-gap-4 tw-my-4">
++			{{if $repo.LocalName}}<a class="ui primary button" href="{{$repo.Link}}">Open local repository</a>{{end}}
++			<a href="{{AppSubUrl}}/upstream?view=activity&amp;repository={{$repo.Name}}">Cached activity</a>
++			<a href="{{$repo.URL}}" rel="noreferrer">View original on {{$repo.Provider}} ↗</a>
++		</div>
++		{{if $repo.Topics}}<p>{{range $topic := $repo.Topics}}<span class="ui basic label">{{$topic}}</span>{{end}}</p>{{end}}
++		<section class="ui segment" id="latest-commit">
++			<h2>Latest observed default-branch commit</h2>
++			{{if $repo.HeadOID}}
++				<p><strong>{{$repo.CommitTitle}}</strong></p>
++				<p>{{$repo.CommitAuthor}} · {{$repo.CommittedAt}} · {{$repo.DefaultBranch}}</p>
++				<p><code class="tw-break-all">{{$repo.HeadOID}}</code></p>
++				{{if $repo.CommitBody}}<pre class="tw-whitespace-pre-wrap tw-break-words">{{$repo.CommitBody}}</pre>{{end}}
++				{{if $repo.LocalCommitLink}}<a href="{{$repo.LocalCommitLink}}">Open local commit and diff</a>{{else}}<p class="text light">The commit summary is cached. This commit’s files and diff have not yet been confirmed in the local repository.</p>{{end}}
++			{{else}}<p>No default-branch commit was available at the last check.</p>{{end}}
++		</section>
++		{{if $repo.BaselineOID}}
++			<section class="ui segment">
++				<h2>Original mirror-elmo snapshot</h2>
++				<p><code class="tw-break-all">{{$repo.BaselineOID}}</code> · {{$repo.BaselineAt}}</p>
++				{{if $repo.ChangedSinceBaseline}}<p>The source default branch has changed since this snapshot.</p>{{else}}<p>No default-branch change has been observed since this snapshot.</p>{{end}}
++				{{if $repo.LocalCompareLink}}<a href="{{$repo.LocalCompareLink}}">Compare locally with mirror-elmo</a>{{end}}
++			</section>
++		{{end}}
++		<p class="text light">Descriptions, star counts, commit messages and activity are cached. Embedded remote media is not loaded. Git objects, LFS, issues and release files have separate archive coverage.</p>
++	</div>
++</div>
++{{template "base/footer" .}}
+diff --git a/templates/archivum/upstream.tmpl b/templates/archivum/upstream.tmpl
+new file mode 100644
+index 0000000..3bf9c08
+--- /dev/null
++++ b/templates/archivum/upstream.tmpl
+@@ -0,0 +1,107 @@
++{{template "base/head" .}}
++{{$view := .Upstream}}
++<div role="main" class="page-content explore archivum-overview">
++	<div class="ui container">
++		<div class="flex-divided-list items-with-main">
++			<div class="item tw-flex-wrap">
++				<div class="item-main">
++					<h1 class="tw-mb-2">Your upstream archive</h1>
++					<p class="text light">Organizations, repositories and stars from your source accounts.</p>
++				</div>
++				<div class="item-trailing">
++					<span class="text light">Refreshed {{DateUtils.TimeSince $view.Catalog.GeneratedTime}}</span>
++					<a href="{{AppSubUrl}}/?local=1">Local push feed</a>
++				</div>
++			</div>
++		</div>
++		{{if $view.Catalog.Stale}}
++			<div class="ui warning message">The upstream view is more than three hours old. The last collected data is shown below.</div>
++		{{end}}
++		{{if not $view.Catalog.Complete}}
++			<details class="ui warning message">
++				<summary>Some source checks could not finish. Uncompared repositories remain marked below.</summary>
++				<ul>{{range $error := $view.Catalog.Errors}}<li>{{$error}}</li>{{end}}</ul>
++			</details>
++		{{end}}
++		<div class="archivum-stats tw-my-4">
++			<div class="ui card"><div class="content"><div class="header">{{len $view.Catalog.Repositories}}</div><div class="description">Tracked repositories</div></div></div>
++			<div class="ui card"><div class="content"><a class="header" href="{{$view.StarsURL}}">{{$view.StarCount}}</a><div class="description">Your upstream stars</div></div></div>
++			<div class="ui card"><div class="content"><div class="header">{{$view.LocalCount}}</div><div class="description">Local copies</div></div></div>
++			<div class="ui card"><div class="content"><div class="header">{{$view.BehindCount}}</div><div class="description">Default branches changed</div></div></div>
++			<div class="ui card"><div class="content"><a class="header" href="{{$view.ChangedURL}}">{{$view.ChangedCount}}</a><div class="description">Changed since mirror-elmo</div></div></div>
++		</div>
++		<div class="ui secondary menu tw-flex-wrap">
++			{{range $owner := $view.Organizations}}
++				<a class="item{{if eq $view.Owner $owner.Name}} active{{end}}" href="{{$owner.URL}}"><strong>{{$owner.Name}}</strong><span class="ui label">{{$owner.Count}}</span></a>
++			{{end}}
++		</div>
++		<div class="ui secondary pointing menu tw-flex-wrap">
++			<a class="item{{if or (eq $view.Tab "") (eq $view.Tab "repos")}} active{{end}}" href="{{$view.AllURL}}">Repositories</a>
++			<a class="item{{if eq $view.Tab "stars"}} active{{end}}" href="{{$view.StarsURL}}">Your stars</a>
++			<a class="item{{if eq $view.Tab "changed"}} active{{end}}" href="{{$view.ChangedURL}}">Since mirror-elmo</a>
++			<a class="item{{if eq $view.Tab "activity"}} active{{end}}" href="{{$view.ActivityURL}}">Upstream activity</a>
++		</div>
++		<form class="ui form tw-my-4" method="get" action="{{AppSubUrl}}/upstream">
++			<input type="hidden" name="view" value="{{$view.Tab}}">
++			{{if $view.Repository}}<input type="hidden" name="repository" value="{{$view.Repository}}"><p>Repository: <strong>{{$view.Repository}}</strong></p>{{end}}
++			<div class="archivum-filters tw-my-4">
++				<div class="field"><label for="upstream-search">Search repositories</label><input id="upstream-search" name="q" value="{{$view.Query}}" placeholder="Name, description or language"></div>
++				<div class="field"><label for="upstream-owner">Organization or owner</label><select id="upstream-owner" name="owner"><option value="">All organizations and owners</option>{{range $owner := $view.Owners}}<option value="{{$owner.Name}}"{{if eq $view.Owner $owner.Name}} selected{{end}}>{{$owner.Name}} ({{$owner.Count}})</option>{{end}}</select></div>
++				<div class="field"><label for="upstream-status">Local copy</label><select id="upstream-status" name="status">
++					<option value="">All states</option>
++					<option value="behind"{{if eq $view.Status "behind"}} selected{{end}}>Default branch changed</option>
++					<option value="current"{{if eq $view.Status "current"}} selected{{end}}>Default branch matches</option>
++					<option value="pending"{{if eq $view.Status "pending"}} selected{{end}}>Awaiting archive</option>
++					<option value="unavailable"{{if eq $view.Status "unavailable"}} selected{{end}}>Source unavailable</option>
++					<option value="unchecked"{{if eq $view.Status "unchecked"}} selected{{end}}>Not compared</option>
++				</select></div>
++				<div class="field"><label for="upstream-sort">Sort</label><select id="upstream-sort" name="sort"><option value="recent">Latest upstream push</option><option value="stars"{{if eq $view.Sort "stars"}} selected{{end}}>Upstream stars</option><option value="name"{{if eq $view.Sort "name"}} selected{{end}}>Repository name</option></select></div>
++			</div>
++			<div class="flex-text-block tw-gap-4">
++				<button class="ui primary button" type="submit">Apply filters</button>
++				<label><input type="checkbox" name="starred" value="1"{{if $view.Starred}} checked{{end}}> Only my upstream stars</label>
++				<a href="{{AppSubUrl}}/upstream">Clear filters</a>
++			</div>
++		</form>
++		<p class="text light">{{$view.Total}} results · Page {{$view.Page}} of {{$view.Pages}}</p>
++		{{if eq $view.Tab "activity"}}
++			<p class="text light">Recent provider events and observed default-branch commits, using their original timestamps. Older events may fall outside the provider’s feed history.</p>
++			<div class="flex-divided-list items-with-main">
++				{{range $event := $view.Events}}
++					<article class="item"><div class="item-leading">{{svg "octicon-history" 20}}</div><div class="item-main">
++						<div class="item-title"><a href="{{$event.CachedLink}}">{{$event.Title}}</a></div>
++						<div class="item-body">{{$event.Name}} · {{$event.Actor}}</div>
++						<div class="item-body text light">{{$event.Provider}} · {{DateUtils.TimeSince $event.CreatedTime}}</div>
++					</div></article>
++				{{else}}<div class="ui segment">No upstream activity matches these filters.</div>{{end}}
++			</div>
++		{{else}}
++			{{if eq $view.Tab "changed"}}<p class="text light">Current default-branch commits differ from the original mirror-elmo HEAD. The February 2025 source snapshots remain preserved.</p>{{end}}
++			<div class="flex-divided-list items-with-main">
++				{{range $repo := $view.Repositories}}
++					<article class="item">
++						<div class="item-leading">{{svg "octicon-repo" 24}}</div>
++						<div class="item-main">
++							<div class="item-title"><a href="{{$repo.Link}}">{{$repo.Name}}</a>{{if $repo.Starred}}<span title="Starred by your source account">{{svg "octicon-star-fill"}}</span>{{end}}{{if $repo.Archived}}<span class="ui basic label">Archived upstream</span>{{end}}{{if $repo.Fork}}<span class="ui basic label">Fork</span>{{end}}</div>
++							{{if $repo.Description}}<div class="item-body">{{$repo.Description}}</div>{{end}}
++							<div class="item-body text light">{{$repo.Provider}} · {{svg "octicon-star"}} {{$repo.Stars}}{{if $repo.Language}} · {{$repo.Language}}{{end}}{{if $repo.PushedAt}} · Upstream push {{DateUtils.TimeSince $repo.PushedTime}}{{end}}</div>
++							{{if $repo.CommitTitle}}<div class="item-body">{{svg "octicon-git-commit"}} <a href="{{$repo.CachedLink}}#latest-commit">{{$repo.CommitTitle}}</a></div>{{end}}
++							<div class="item-body">
++								<span class="ui basic label">{{$repo.StatusText}}</span>
++								<a href="{{$repo.CachedLink}}">Cached source details</a>
++								{{if $repo.VerifiedAt}}<span class="text light">Git/LFS verified {{DateUtils.TimeSince $repo.VerifiedTime}}</span>{{else}}<span class="text light">No completed recurring verification</span>{{end}}
++								{{if and $repo.ChangedSinceBaseline $repo.LocalCompareLink}}<a href="{{$repo.LocalCompareLink}}">Compare with mirror-elmo</a>{{end}}
++							</div>
++						</div>
++					</article>
++				{{else}}<div class="ui segment">No repositories match these filters.</div>{{end}}
++			</div>
++		{{end}}
++		<nav class="ui secondary menu tw-my-4" aria-label="Upstream results pages">
++			{{if $view.Previous}}<a class="item" href="{{$view.Previous}}">← Previous</a>{{end}}
++			{{if $view.Next}}<a class="item" href="{{$view.Next}}">Next →</a>{{end}}
++		</nav>
++		<p class="text light">Metadata refreshes hourly. A matching default branch does not verify all refs, LFS, issues or release files. Git backup verification runs separately.</p>
++	</div>
++</div>
++{{template "base/footer" .}}
+diff --git a/templates/base/head_navbar.tmpl b/templates/base/head_navbar.tmpl
+index 65816ba..6cfa3e9 100644
+--- a/templates/base/head_navbar.tmpl
++++ b/templates/base/head_navbar.tmpl
+@@ -15,6 +15,9 @@
+ 		{{if and .IsSigned .MustChangePassword}}
+ 			{{/* No links */}}
+ 		{{else if .IsSigned}}
++			{{if and ArchivumEnabled .SignedUser.IsAdmin}}
++				<a class="item{{if .PageIsUpstream}} active{{end}}" href="{{AppSubUrl}}/upstream">Upstream</a>
++			{{end}}
+ 			{{if not ctx.Consts.RepoUnitTypeIssues.UnitGlobalDisabled}}
+ 				<a class="item{{if .PageIsIssues}} active{{end}}" href="{{AppSubUrl}}/issues">{{ctx.Locale.Tr "issues"}}</a>
+ 			{{end}}
+diff --git a/templates/repo/header.tmpl b/templates/repo/header.tmpl
+index e70ac25..99ef101 100644
+--- a/templates/repo/header.tmpl
++++ b/templates/repo/header.tmpl
+@@ -68,7 +68,9 @@
+ 					</a>
+ 					{{end}}
+ 					{{template "repo/header/watch" $}}
+-					{{if not $.DisableStars}}
++					{{if $.UpstreamRepo}}
++						<a class="ui compact small basic button" href="{{$.UpstreamRepo.CachedLink}}">{{if $.UpstreamRepo.Starred}}{{svg "octicon-star-fill"}}{{else}}{{svg "octicon-star"}}{{end}} {{$.UpstreamRepo.Provider}} stars · {{$.UpstreamRepo.Stars}}</a>
++					{{else if not $.DisableStars}}
+ 					{{template "repo/header/star" $}}
+ 					{{end}}
+ 					{{if and (not .IsEmpty) ($.Permission.CanRead ctx.Consts.RepoUnitTypeCode)}}
+@@ -79,6 +81,15 @@
+ 		</div>
+ 
+ 		{{/* next line, secondary info */}}
++		{{with $.UpstreamRepo}}
++			<div class="secondary-info flex-text-block tw-flex-wrap">
++				<span>Upstream: <a href="{{.CachedLink}}">{{.Name}}</a></span>
++				<span>· {{.StatusText}}</span>
++				{{if .PushedAt}}<span>· Pushed {{DateUtils.TimeSince .PushedTime}}</span>{{end}}
++				{{if .Starred}}<span>· Starred by your source account</span>{{end}}
++				<a href="{{AppSubUrl}}/upstream?view=activity&amp;repository={{.Name}}">Upstream activity</a>
++			</div>
++		{{end}}
+ 		{{if $.PullMirror}}
+ 			<div class="secondary-info">
+ 				{{ctx.Locale.Tr "repo.mirror_from"}}
+diff --git a/tests/integration/archivum_test.go b/tests/integration/archivum_test.go
+new file mode 100644
+index 0000000..f6819bf
+--- /dev/null
++++ b/tests/integration/archivum_test.go
+@@ -0,0 +1,94 @@
++// Copyright 2026 The Gitea Authors. All rights reserved.
++// SPDX-License-Identifier: MIT
++
++package integration
++
++import (
++	"crypto/sha256"
++	"encoding/hex"
++	"net/http"
++	"os"
++	"path/filepath"
++	"testing"
++
++	"gitea.dev/modules/json"
++	"gitea.dev/modules/markup"
++	"gitea.dev/modules/setting"
++	"gitea.dev/modules/test"
++	"gitea.dev/services/archivum"
++	"gitea.dev/tests"
++
++	"github.com/stretchr/testify/require"
++)
++
++func TestArchivumAccessAndRendering(t *testing.T) {
++	defer tests.PrepareTestEnv(t)()
++	defer test.MockVariableValue(&setting.Archivum.Enabled, true)()
++	defer test.MockVariableValue(&setting.Archivum.Home, true)()
++	file := filepath.Join(t.TempDir(), "catalog.json")
++	defer test.MockVariableValue(&setting.Archivum.DataFile, file)()
++	catalog := archivum.Catalog{
++		SchemaVersion: 1, GeneratedAt: "2026-10-13T00:00:00Z", Complete: true,
++		Repositories: []archivum.Repository{{
++			Provider: "GitHub", Host: "github.com", Name: "Org/repo", Owner: "Org",
++			URL: "https://github.com/Org/repo", Description: "<script>private upstream details</script>", Starred: true, Stars: 42,
++			LocalName: "user2/repo1", LocalID: 1,
++		}},
++		Events: []archivum.Event{{
++			ID: "github:123", Provider: "GitHub", Name: "Org/repo", Title: "A cached issue",
++			Body: "![remote](https://example.invalid/image.png)<script>unsafe</script>", URL: "https://github.com/Org/repo/issues/1",
++		}},
++	}
++	data, err := json.Marshal(catalog)
++	require.NoError(t, err)
++	require.NoError(t, os.WriteFile(file, data, 0o600))
++	response := MakeRequest(t, NewRequest(t, "GET", "/upstream"), http.StatusSeeOther)
++	require.NotContains(t, response.Body.String(), "private upstream details")
++	user := loginUser(t, "user2")
++	response = user.MakeRequest(t, NewRequest(t, "GET", "/upstream"), http.StatusForbidden)
++	require.NotContains(t, response.Body.String(), "private upstream details")
++	admin := loginUser(t, "user1")
++	response = admin.MakeRequest(t, NewRequest(t, "GET", "/upstream?view=stars"), http.StatusOK)
++	require.Contains(t, response.Body.String(), "Your upstream archive")
++	require.Contains(t, response.Body.String(), "Org/repo")
++	require.Contains(t, response.Body.String(), "&lt;script&gt;private upstream details&lt;/script&gt;")
++	require.Equal(t, "private, no-store", response.Header().Get("Cache-Control"))
++	require.Contains(t, response.Body.String(), `href="/user2/repo1"`)
++	require.NotContains(t, response.Body.String(), `href="https://github.com/Org/repo"`)
++	for _, route := range []string{"/upstream/repository?provider=GitHub&name=Org/repo", "/upstream/activity?id=github:123"} {
++		MakeRequest(t, NewRequest(t, "GET", route), http.StatusSeeOther)
++		user.MakeRequest(t, NewRequest(t, "GET", route), http.StatusForbidden)
++		response = admin.MakeRequest(t, NewRequest(t, "GET", route), http.StatusOK)
++		require.Contains(t, response.Body.String(), "View original on GitHub")
++		require.NotContains(t, response.Body.String(), `<img src="https://`)
++		require.NotContains(t, response.Body.String(), `<script>unsafe</script>`)
++	}
++	require.Contains(t, response.Body.String(), "&lt;script&gt;unsafe&lt;/script&gt;")
++	response = admin.MakeRequest(t, NewRequest(t, "GET", "/user2/repo1"), http.StatusOK)
++	require.Contains(t, response.Body.String(), "GitHub stars · 42")
++	require.NotContains(t, response.Body.String(), "https://github.com/Org/repo/stargazers")
++	admin.MakeRequest(t, NewRequest(t, "GET", "/upstream/activity?id=missing"), http.StatusNotFound)
++	defer test.MockVariableValue(&setting.Camo.Enabled, true)()
++	defer test.MockVariableValue(&setting.Camo.ServerURL, "/upstream/media")()
++	defer test.MockVariableValue(&setting.Camo.HMACKey, "test-cache-key")()
++	defer test.MockVariableValue(&setting.Archivum.MediaDir, t.TempDir())()
++	imageURL := "https://images.example.invalid/cached.svg"
++	imageID := sha256.Sum256([]byte(imageURL))
++	imagePath := filepath.Join(setting.Archivum.MediaDir, hex.EncodeToString(imageID[:]))
++	imageBody := []byte("<svg></svg>")
++	require.NoError(t, os.WriteFile(imagePath, imageBody, 0o600))
++	media, err := json.Marshal(archivum.Media{URL: imageURL, ContentType: "image/svg+xml", Size: int64(len(imageBody)), SHA256: "test-hash"})
++	require.NoError(t, err)
++	require.NoError(t, os.WriteFile(imagePath+".json", media, 0o600))
++	imageRoute := markup.CamoEncode(imageURL)
++	user.MakeRequest(t, NewRequest(t, "GET", imageRoute), http.StatusForbidden)
++	response = admin.MakeRequest(t, NewRequest(t, "GET", imageRoute), http.StatusOK)
++	require.Equal(t, string(imageBody), response.Body.String())
++	require.Contains(t, response.Header().Get("Content-Security-Policy"), "sandbox")
++	require.Equal(t, "nosniff", response.Header().Get("X-Content-Type-Options"))
++	require.Equal(t, "image/svg+xml", response.Header().Get("Content-Type"))
++	response = admin.MakeRequest(t, NewRequest(t, "GET", "/"), http.StatusSeeOther)
++	require.Equal(t, "/upstream", response.Header().Get("Location"))
++	setting.Archivum.Enabled = false
++	admin.MakeRequest(t, NewRequest(t, "GET", "/upstream"), http.StatusNotFound)
++}
+diff --git a/web_src/css/archivum.css b/web_src/css/archivum.css
+new file mode 100644
+index 0000000..494931a
+--- /dev/null
++++ b/web_src/css/archivum.css
+@@ -0,0 +1,45 @@
++.archivum-stats {
++  display: grid;
++  grid-template-columns: repeat(5, minmax(0, 1fr));
++  gap: 12px;
++}
++
++.archivum-stats > .ui.card {
++  width: auto;
++  margin: 0;
++}
++
++.archivum-filters {
++  display: grid;
++  grid-template-columns: 2fr 1.6fr 1.3fr 1.4fr;
++  gap: 12px;
++}
++
++.archivum-overview .archivum-filters .field {
++  min-width: 0;
++  margin: 0;
++}
++
++.archivum-filters select {
++  width: 100%;
++  min-height: 38px;
++  padding: 6px;
++  color: var(--color-text);
++  background: var(--color-input-background);
++  border: 1px solid var(--color-input-border);
++  border-radius: var(--border-radius);
++}
++
++@media (max-width: 767px) {
++  .archivum-stats {
++    grid-template-columns: repeat(2, minmax(0, 1fr));
++  }
++
++  .archivum-stats > .ui.card:last-child {
++    grid-column: 1 / -1;
++  }
++
++  .archivum-filters {
++    grid-template-columns: 1fr;
++  }
++}
+diff --git a/web_src/css/index.css b/web_src/css/index.css
+index 71e58e7..fc43b62 100644
+--- a/web_src/css/index.css
++++ b/web_src/css/index.css
+@@ -37,6 +37,7 @@
+ @import "./modules/charescape.css";
+ 
+ @import "./shared/flex-list.css";
++@import "./archivum.css";
+ @import "./shared/settings.css";
+ 
+ @import "./features/dropzone.css";
+-- 
+2.53.0
+

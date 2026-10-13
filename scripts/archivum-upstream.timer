@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh the personal upstream view hourly
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=3m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

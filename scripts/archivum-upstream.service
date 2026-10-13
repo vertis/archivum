@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh upstream organizations, repositories, stars and activity
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Nice=10
+TimeoutStartSec=50m
+ExecStart=/usr/bin/python3 -u /home/vertis/dev/archivum/scripts/refresh_upstream.py --config /home/vertis/.config/archivum/selected.toml

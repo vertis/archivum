@@ -1,0 +1,247 @@
+From c21b9a90a967036d9d3b6a1bfc080d8783b45aac Mon Sep 17 00:00:00 2001
+From: Luke Chadwick <luke@vertis.io>
+Date: Tue, 13 Oct 2026 08:56:45 +0200
+Subject: [PATCH] fix: retain archival recovery safeguards on Gitea 28.1
+
+Assisted-by: Codex:GPT-6
+---
+ modules/migration/archivum_retry_test.go | 38 +++++++++++++
+ modules/migration/retry_downloader.go    | 11 ++++
+ services/migrations/gitea_uploader.go    | 69 +++++++++++++++---------
+ services/migrations/github.go            | 23 +++++++-
+ 4 files changed, 115 insertions(+), 26 deletions(-)
+ create mode 100644 modules/migration/archivum_retry_test.go
+
+diff --git a/modules/migration/archivum_retry_test.go b/modules/migration/archivum_retry_test.go
+new file mode 100644
+index 0000000..5e0df4a
+--- /dev/null
++++ b/modules/migration/archivum_retry_test.go
+@@ -0,0 +1,38 @@
++// Copyright 2026 The Gitea Authors. All rights reserved.
++// SPDX-License-Identifier: MIT
++
++package migration
++
++import (
++	"context"
++	"errors"
++	"testing"
++
++	"github.com/stretchr/testify/require"
++)
++
++type interruptedComments struct {
++	NullDownloader
++	calls int
++}
++
++func (d *interruptedComments) GetAllComments(_ context.Context, page, perPage int) ([]*Comment, bool, error) {
++	d.calls++
++	if page != 7 || perPage != 50 {
++		return nil, false, errors.New("pagination changed")
++	}
++	if d.calls == 1 {
++		return nil, false, errors.New("temporary rate-limit failure")
++	}
++	return []*Comment{{Content: "preserved comment"}}, true, nil
++}
++
++func TestArchivumRetryRepositoryComments(t *testing.T) {
++	source := &interruptedComments{}
++	retrying := NewRetryDownloader(source, 3, 0)
++	comments, end, err := retrying.GetAllComments(t.Context(), 7, 50)
++	require.NoError(t, err)
++	require.True(t, end)
++	require.Equal(t, []*Comment{{Content: "preserved comment"}}, comments)
++	require.Equal(t, 2, source.calls)
++}
+diff --git a/modules/migration/retry_downloader.go b/modules/migration/retry_downloader.go
+index 69804b7..e434e5b 100644
+--- a/modules/migration/retry_downloader.go
++++ b/modules/migration/retry_downloader.go
+@@ -154,6 +154,17 @@ func (d *RetryDownloader) GetComments(ctx context.Context, commentable Commentab
+ 	return comments, isEnd, err
+ }
+ 
++func (d *RetryDownloader) GetAllComments(ctx context.Context, page, perPage int) ([]*Comment, bool, error) {
++	var comments []*Comment
++	var isEnd bool
++	err := d.retry(ctx, func(ctx context.Context) error {
++		var err error
++		comments, isEnd, err = d.Downloader.GetAllComments(ctx, page, perPage)
++		return err
++	})
++	return comments, isEnd, err
++}
++
+ // GetPullRequests returns a repository's pull requests with retry
+ func (d *RetryDownloader) GetPullRequests(ctx context.Context, page, perPage int) ([]*PullRequest, bool, error) {
+ 	var (
+diff --git a/services/migrations/gitea_uploader.go b/services/migrations/gitea_uploader.go
+index 9463b8c..2d9a905 100644
+--- a/services/migrations/gitea_uploader.go
++++ b/services/migrations/gitea_uploader.go
+@@ -351,8 +351,11 @@ func (g *GiteaLocalUploader) CreateReleases(ctx context.Context, releases ...*ba
+ 				if rc == nil {
+ 					return nil
+ 				}
+-				_, err = storage.Attachments.Save(attach.RelativePath(), rc, int64(*asset.Size))
++				written, err := storage.Attachments.Save(attach.RelativePath(), rc, int64(*asset.Size))
+ 				rc.Close()
++				if err == nil && written != int64(*asset.Size) {
++					return fmt.Errorf("release asset size mismatch: expected %d bytes, saved %d", *asset.Size, written)
++				}
+ 				return err
+ 			}()
+ 			if err != nil {
+@@ -581,33 +584,45 @@ func (g *GiteaLocalUploader) updateGitForPullRequest(ctx context.Context, pr *ba
+ 	}
+ 
+ 	// Anonymous function to download the patch file (allows us to use defer)
+-	err = func() error {
+-		// if the patchURL is empty there is nothing to download
+-		if pr.PatchURL == "" {
+-			return nil
+-		}
++	for attempt := range 4 {
++		err = func() error {
++			// if the patchURL is empty there is nothing to download
++			if pr.PatchURL == "" {
++				return nil
++			}
+ 
+-		// SECURITY: We will assume that the pr.PatchURL has been checked
+-		// pr.PatchURL maybe a local file - but note EnsureSafe should be asserting that this safe.
+-		// Use the migration client so an http(s) PatchURL (and any redirect it follows) is
+-		// validated against the migration host allow/block list at dial time.
+-		ret, err := uri.OpenWithClient(pr.PatchURL, getMigrationHTTPClient())
+-		if err != nil {
+-			return err
+-		}
+-		defer ret.Close()
++			// SECURITY: We will assume that the pr.PatchURL has been checked
++			// pr.PatchURL maybe a local file - but note EnsureSafe should be asserting that this safe.
++			// Use the migration client so an http(s) PatchURL (and any redirect it follows) is
++			// validated against the migration host allow/block list at dial time.
++			ret, err := uri.OpenWithClient(pr.PatchURL, getMigrationHTTPClient())
++			if err != nil {
++				return err
++			}
++			defer ret.Close()
+ 
+-		f, err := git.CreateRepoFile(ctx, g.repo, fmt.Sprintf("pulls/%d.patch", pr.Number))
+-		if err != nil {
+-			return err
+-		}
+-		defer f.Close()
++			f, err := git.CreateRepoFile(ctx, g.repo, fmt.Sprintf("pulls/%d.patch", pr.Number))
++			if err != nil {
++				return err
++			}
++			defer f.Close()
+ 
+-		// TODO: Should there be limits on the size of this file?
+-		_, err = io.Copy(f, ret)
++			// TODO: Should there be limits on the size of this file?
++			_, err = io.Copy(f, ret)
+ 
+-		return err
+-	}()
++			return err
++		}()
++		if err == nil || ctx.Err() != nil {
++			break
++		}
++		if attempt < 3 {
++			select {
++			case <-ctx.Done():
++				return "", ctx.Err()
++			case <-time.After(time.Second * time.Duration(1<<attempt)):
++			}
++		}
++	}
+ 	if err != nil {
+ 		return "", err
+ 	}
+@@ -905,10 +920,14 @@ func (g *GiteaLocalUploader) CreateReviews(ctx context.Context, reviews ...*base
+ 			// SECURITY: The TreePath must be cleaned! use relative path
+ 			comment.TreePath = util.PathJoinRel(comment.TreePath)
+ 
+-			patch, _ := git.GetFileDiffCutAroundLine(ctx,
++			patch, patchErr := git.GetFileDiffCutAroundLine(ctx,
+ 				g.gitRepo, pr.MergeBase, headCommitID, comment.TreePath,
+ 				int64((&issues_model.Comment{Line: int64(line + comment.Position - 1)}).UnsignedLine()), line < 0, setting.UI.CodeCommentLines,
+ 			)
++			if patchErr != nil {
++				patch = comment.DiffHunk
++				log.Warn("Review diff unavailable for PR #%d in %s/%s: %v", pr.Index, g.repoOwner, g.repoName, patchErr)
++			}
+ 
+ 			if comment.CreatedAt.IsZero() {
+ 				comment.CreatedAt = review.CreatedAt
+diff --git a/services/migrations/github.go b/services/migrations/github.go
+index 3da2890..019d51a 100644
+--- a/services/migrations/github.go
++++ b/services/migrations/github.go
+@@ -10,6 +10,8 @@ import (
+ 	"io"
+ 	"net/http"
+ 	"net/url"
++	"os"
++	"path/filepath"
+ 	"strconv"
+ 	"strings"
+ 	"time"
+@@ -17,6 +19,7 @@ import (
+ 	"gitea.dev/modules/git"
+ 	"gitea.dev/modules/log"
+ 	base "gitea.dev/modules/migration"
++	"gitea.dev/modules/setting"
+ 	"gitea.dev/modules/structs"
+ 
+ 	"github.com/google/go-github/v92/github"
+@@ -342,6 +345,20 @@ func (g *GithubDownloaderV3) convertGithubRelease(ctx context.Context, rel *gith
+ 			Created:       asset.CreatedAt.Time,
+ 			Updated:       asset.UpdatedAt.Time,
+ 			DownloadFunc: func() (io.ReadCloser, error) {
++				if cache := setting.CfgProvider.Section("migrations").Key("ARCHIVUM_ASSET_CACHE_DIR").String(); cache != "" {
++					f, err := os.Open(filepath.Join(cache, strconv.FormatInt(assetID, 10)))
++					if err == nil {
++						info, statErr := f.Stat()
++						if statErr != nil || !info.Mode().IsRegular() || info.Size() != int64(asset.GetSize()) {
++							f.Close()
++							return nil, fmt.Errorf("invalid cached release asset %d", assetID)
++						}
++						return f, nil
++					}
++					if !os.IsNotExist(err) {
++						return nil, err
++					}
++				}
+ 				g.waitAndPickClient(ctx)
+ 				readCloser, redirectURL, err := g.getClient().Repositories.DownloadReleaseAsset(ctx, g.repoOwner, g.repoName, assetID, nil)
+ 				if err != nil {
+@@ -365,7 +382,7 @@ func (g *GithubDownloaderV3) convertGithubRelease(ctx context.Context, rel *gith
+ 					!hasBaseURL(redirectURL, "https://release-assets.githubusercontent.com/") {
+ 					WarnAndNotice("Unexpected AssetURL for assetID[%d] in %s: %s", asset.GetID(), g, redirectURL)
+ 
+-					return io.NopCloser(strings.NewReader(redirectURL)), nil
++					return nil, fmt.Errorf("unexpected release asset host for asset %d", assetID)
+ 				}
+ 
+ 				g.waitAndPickClient(ctx)
+@@ -381,6 +398,10 @@ func (g *GithubDownloaderV3) convertGithubRelease(ctx context.Context, rel *gith
+ 				if err != nil {
+ 					return nil, err
+ 				}
++				if resp.StatusCode != http.StatusOK {
++					resp.Body.Close()
++					return nil, fmt.Errorf("release asset %d: HTTP %d", assetID, resp.StatusCode)
++				}
+ 				return resp.Body, nil
+ 			},
+ 		})
+-- 
+2.53.0
+
